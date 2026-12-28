@@ -7,6 +7,7 @@ import { useAuth } from "@/context/AuthContext";
 import { env } from "@/config/env";
 import { useTheme } from "@/theme/ThemeProvider";
 import { Button, Text, TextField } from "@/components/ui";
+import { BrandHeader } from "@/components/Brand";
 
 export default function LoginScreen() {
   const { signIn, sessionNotice } = useAuth();
@@ -36,27 +37,10 @@ export default function LoginScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <LinearGradient colors={[colors.heroFrom, colors.heroTo]} style={{ paddingBottom: 56 }}>
         <SafeAreaView edges={["top"]}>
-          <View style={{ alignItems: "center", gap: 10, paddingTop: 28, paddingHorizontal: 24 }}>
-            <View
-              style={{
-                width: 76,
-                height: 76,
-                borderRadius: radius["3xl"],
-                backgroundColor: "rgba(255,255,255,0.18)",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Ionicons name="school" size={40} color="#ffffff" />
-            </View>
-            <Text variant="display" color="#ffffff" align="center">
-              Khulna University
-            </Text>
-            <Text variant="subheading" color="rgba(255,255,255,0.9)" align="center">
+          <View style={{ paddingTop: 24, paddingHorizontal: 24 }}>
+            <BrandHeader />
+            <Text variant="subheading" color="rgba(255,255,255,0.9)" align="center" style={{ marginTop: 8 }}>
               University Management System
-            </Text>
-            <Text variant="caption" color="rgba(255,255,255,0.8)">
-              Learn · Connect · Excel
             </Text>
           </View>
         </SafeAreaView>

@@ -27,7 +27,19 @@
       "expo-router",
       "expo-secure-store",
       "expo-font",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FDFDFD",
+          "image": "./assets/splash-blank.png",
+          "imageWidth": 1,
+          "resizeMode": "contain",
+          "dark": {
+            "backgroundColor": "#FDFDFD",
+            "image": "./assets/splash-blank.png"
+          }
+        }
+      ],
       "expo-status-bar",
       [
         "expo-image-picker",

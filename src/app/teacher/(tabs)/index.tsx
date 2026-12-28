@@ -14,6 +14,7 @@ import { useTheme } from "@/theme/ThemeProvider";
 import { greetingFor, MONTHS_FULL, WEEKDAYS_FULL, weekdayIndex, zonedNow } from "@/lib/datetime";
 import { classesOnDate } from "@/lib/schedule";
 import { activeSchedules, taskState } from "@/lib/teacher/attendance";
+import { BrandFooter } from "@/components/Brand";
 
 const NO_INSTRUCTORS = new Map<string, string[]>();
 
@@ -176,6 +177,8 @@ export default function TeacherHomeScreen() {
           </Text>
         )}
       </View>
+
+      <BrandFooter portal="Teacher" />
     </Screen>
   );
 }

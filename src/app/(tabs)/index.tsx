@@ -25,6 +25,7 @@ import { buildInstructorMap, todaysClasses } from "@/lib/schedule";
 import { buildMarkIndex, isActiveAssessment, sortUpcoming } from "@/lib/assessments";
 import { cleanDisciplineName, formatPercent, toNumber } from "@/lib/format";
 import { courseAccents } from "@/theme/tokens";
+import { BrandFooter } from "@/components/Brand";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -239,6 +240,8 @@ export default function HomeScreen() {
           ))
         )}
       </View>
+
+      <BrandFooter portal="Student" />
     </Screen>
   );
 }

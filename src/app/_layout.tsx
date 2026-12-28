@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Stack } from "expo-router";
@@ -16,18 +17,19 @@ import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { queryClient, startFocusManager } from "@/lib/queryClient";
 import { ThemeProvider, useTheme } from "@/theme/ThemeProvider";
 import { BootError } from "@/components/BootError";
+import { AnimatedSplash, SPLASH_BACKGROUND } from "@/components/AnimatedSplash";
 
 void SplashScreen.preventAutoHideAsync();
 
-function RootNavigator() {
+function RootNavigator({ onReady }: { onReady: () => void }) {
   const { status } = useAuth();
   const { colors, scheme } = useTheme();
 
+  // The animated splash stays on top until the session check is done.
   useEffect(() => {
-    if (status !== "booting") void SplashScreen.hideAsync();
-  }, [status]);
+    if (status !== "booting") onReady();
+  }, [status, onReady]);
 
-  // Keep the splash screen up while the session is being checked.
   if (status === "booting") return null;
   if (status === "unreachable") return <BootError />;
 
@@ -72,20 +74,28 @@ export default function RootLayout() {
     Figtree_800ExtraBold,
   });
 
+  const [navReady, setNavReady] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
+
   useEffect(() => startFocusManager(), []);
 
   // A font failure should not brick the app: fall back to system fonts.
-  if (!fontsLoaded && !fontError) return null;
+  const fontsReady = fontsLoaded || !!fontError;
 
   return (
-    <SafeAreaProvider>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <AuthProvider>
-            <RootNavigator />
-          </AuthProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </SafeAreaProvider>
+    <View style={{ flex: 1, backgroundColor: SPLASH_BACKGROUND }}>
+      {fontsReady && (
+        <SafeAreaProvider>
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider>
+              <AuthProvider>
+                <RootNavigator onReady={() => setNavReady(true)} />
+              </AuthProvider>
+            </ThemeProvider>
+          </QueryClientProvider>
+        </SafeAreaProvider>
+      )}
+      {!splashDone && <AnimatedSplash appReady={fontsReady && navReady} onDone={() => setSplashDone(true)} />}
+    </View>
   );
 }

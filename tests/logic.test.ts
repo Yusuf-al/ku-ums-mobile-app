@@ -1,0 +1,320 @@
+// Run with: npm test
+import "./setup";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { toMinutes, formatMinutes, zonedNow, weekDates, formatCalDate, weekdayIndex } from "../src/lib/datetime";
+import { upcomingOccurrences, todaysClasses } from "../src/lib/schedule";
+import { normalizeCumulative, normalizeTermResult, standingLabel } from "../src/lib/results";
+import { getSectionLabel, isSectionExempt, isQuizType, matchesSectionFilter, CREATABLE_ASSESSMENT_TYPES } from "../src/lib/assessmentRules";
+import { countdownLabel, daysUntilExam, formatExamDate, groupExamsByDate, upcomingExams } from "../src/lib/exam";
+import { buildNotices, findCurrentTerm, getClosedReason, isOpenForRegistration, missingForSubmit, selectedCourseIds, totalCredits } from "../src/lib/termRegistration";
+import type { ExamRoutineItem } from "../src/types/exam";
+import type { RegistrationTerm } from "../src/types/termRegistration";
+import type { OfferedCourse } from "../src/types/course";
+import { getAttendanceLevel, buildSessionLookup, sessionStatusFor, sessionStatusLabel } from "../src/lib/attendance";
+import type { DailyAttendance } from "../src/types/attendance";
+import { linkify, toSafeHref } from "../src/lib/chat/linkify";
+import { normalizePickedName, validateChatFile, extOf } from "../src/lib/chat/upload.rules";
+import { canSendMessage, sendBlockedReason } from "../src/lib/chat/permission";
+import { chatDayLabel, formatChatTime } from "../src/lib/chat/time";
+import { buildMarkPayload, checkBodyFor, countMarks, isActiveOffering, marksFromSession, taskState } from "../src/lib/teacher/attendance";
+import { validateAssessmentForm, valuesFromAssessment, EMPTY_ASSESSMENT_FORM, type AssessmentFormValues } from "../src/lib/teacher/assessmentForm";
+import type { AttendanceRoster, CheckMarkedResponse } from "../src/types/teacher";
+import type { ClassScheduleItem } from "../src/types/schedule";
+
+// --- time parsing: every format the backend has been seen to send
+assert.equal(toMinutes("01:00 PM"), 13 * 60);
+assert.equal(toMinutes("12:00 AM"), 0);
+assert.equal(toMinutes("12:30 PM"), 12 * 60 + 30);
+assert.equal(toMinutes("09:30"), 9 * 60 + 30);
+assert.equal(toMinutes("1970-01-01T09:30:00.000Z"), 9 * 60 + 30);
+assert.equal(toMinutes("nonsense"), null);
+assert.equal(formatMinutes(13 * 60), "01:00 PM");
+assert.equal(formatMinutes(0), "12:00 AM");
+
+// --- Dhaka is UTC+6: 20:00 UTC Sunday is already 02:00 Monday in Dhaka
+const z = zonedNow(new Date("2025-12-14T20:00:00Z"));
+assert.equal(z.dateKey, "2025-12-15");
+assert.equal(z.weekday, 1); // Monday
+assert.equal(z.minutes, 2 * 60);
+
+// --- week strip is Sunday-first and crosses month boundaries
+const week = weekDates(zonedNow(new Date("2025-12-31T06:00:00Z")), 0);
+assert.equal(week[0].weekday, 0);
+assert.equal(formatCalDate(week[6]), "Sat, 3 Jan");
+assert.equal(weekdayIndex("MONDAY"), 1);
+
+// --- schedule occurrences
+const mk = (id: string, day: string, s: string, e: string): ClassScheduleItem => ({
+  id, day, startTime: s, endTime: e,
+  classroom: { roomNo: "201", academicBuilding: { name: "CSE Building" } },
+  offeredCourse: { id: `oc-${id}`, course: { courseCode: `CSE ${id}`, title: `Course ${id}`, credit: 3 } },
+});
+const items = [mk("1", "MONDAY", "11:00 AM", "12:00 PM"), mk("2", "MONDAY", "02:00 PM", "03:00 PM"), mk("3", "TUESDAY", "10:00 AM", "11:00 AM")];
+
+// Monday 12:30 Dhaka (= 06:30 UTC): class 1 ended, class 2 upcoming
+const monNoon = new Date("2025-12-15T06:30:00Z");
+const today = todaysClasses(items, zonedNow(monNoon), new Map());
+assert.deepEqual(today.map((c) => [c.courseCode, c.state]), [["CSE 2", "upcoming"], ["CSE 1", "ended"]]);
+
+const next = upcomingOccurrences(items, monNoon, new Map(), { limit: 3 });
+assert.deepEqual(next.map((c) => c.courseCode), ["CSE 2", "CSE 3", "CSE 1"]); // ended class skipped today; next Monday comes after Tuesday
+assert.equal(next[2].isToday, false);
+
+// Ongoing: Monday 11:30 Dhaka
+const ongoing = todaysClasses(items, zonedNow(new Date("2025-12-15T05:30:00Z")), new Map());
+assert.equal(ongoing[0].state, "ongoing");
+
+// --- results (shapes of /term-results/my/cumulative and /my/terms/:termId)
+const cumulative = normalizeCumulative({
+  cumulativeGpa: "3.67",
+  totalCreditsAttempted: "9.00",
+  totalCreditsEarned: 9,
+  academicStanding: "GOOD_STANDING",
+  terms: [{ termId: "t1", termName: "1st Year 1st Term", termGpa: "3.67", cumulativeGpa: "3.67", creditsAttempted: 9, creditsEarned: 9 }],
+});
+assert.equal(cumulative?.cgpa, 3.67);
+assert.equal(cumulative?.creditsAttempted, 9);
+assert.equal(cumulative?.terms[0].termGpa, 3.67);
+assert.equal(standingLabel("GOOD_STANDING"), "Good Standing");
+assert.equal(normalizeCumulative(null), null);
+const termResult = normalizeTermResult({
+  term: { id: "t1", name: "1st Year 1st Term" },
+  courses: [
+    {
+      id: "r1", courseCode: "CSE 1101", title: "X", credits: "3.00", gradePoint: "4.00", letterGrade: "A+",
+      finalExamMarks: "50.5", attendanceMarks: 9, totalMarks: "92.5", isFinalized: true,
+      assessments: [{ id: "a1", name: "CT 1", type: "CONTINUOUS_ASSESSMENT", maxMarks: "20.00", marksObtained: "18", section: "SECTION_1" }],
+    },
+  ],
+  summary: { termGpa: "3.67", cumulativeGpa: "3.67", creditsAttempted: 9, creditsEarned: "9" },
+});
+assert.equal(termResult?.courses[0].credits, 3);
+assert.equal(termResult?.courses[0].finalExamMarks, 50.5);
+assert.equal(termResult?.courses[0].assessments[0].marksObtained, 18);
+assert.equal(termResult?.creditsEarned, 9);
+assert.equal(normalizeTermResult(null), null);
+
+// --- assessment rules mirror the web (lib/assesment.utils.ts)
+assert.equal(isSectionExempt("MIDTERM"), true);
+assert.equal(isSectionExempt("LAB"), false);
+assert.equal(getSectionLabel("MIDTERM", null), "No section");
+assert.equal(getSectionLabel("LAB", "SECTION_2"), "Section 2");
+assert.equal(getSectionLabel("LAB", null), "Section not set");
+assert.deepEqual(
+  CREATABLE_ASSESSMENT_TYPES.map((type) => type.value).filter((v) => v === "ATTENDANCE" || v === "FINAL_EXAM"),
+  []
+);
+
+// --- assessment contribution and attendance bands (< 75 low, 75-85 warning, > 85 good)
+assert.equal(getAttendanceLevel(74.9), "LOW");
+assert.equal(getAttendanceLevel(75), "WARNING");
+assert.equal(getAttendanceLevel(85), "WARNING");
+assert.equal(getAttendanceLevel(85.1), "GOOD");
+
+// --- per-class attendance on a date (Monday 15 Dec 2025, Dhaka)
+const rec = (scheduleId: string, sessionDate: string, status: string): DailyAttendance => ({
+  status,
+  classSession: {
+    sessionDate, startTime: "11:00 AM", endTime: "12:00 PM",
+    classSchedule: { id: scheduleId, day: "MONDAY", startTime: "11:00 AM", endTime: "12:00 PM", offeredCourse: { id: "oc", course: { title: "T" } } },
+  },
+});
+const lookup = buildSessionLookup([
+  rec("1", "2025-12-15T00:00:00.000Z", "PRESENT"),   // stored as UTC midnight
+  rec("2", "2025-12-14T18:00:00.000Z", "absent"),    // stored as Dhaka midnight, lower-case status
+]);
+const nowZ = zonedNow(new Date("2025-12-15T06:30:00Z")); // Mon 15 Dec 12:30 Dhaka
+const mon = { year: 2025, month: 11, day: 15, weekday: 1 };
+const nextMon = { year: 2025, month: 11, day: 22, weekday: 1 };
+const lastMon = { year: 2025, month: 11, day: 8, weekday: 1 };
+assert.equal(sessionStatusFor(lookup, "1", mon, nowZ), "PRESENT");
+assert.equal(sessionStatusFor(lookup, "2", mon, nowZ), "ABSENT");
+assert.equal(sessionStatusFor(lookup, "3", mon, nowZ), "NOT_MARKED"); // today, no record
+assert.equal(sessionStatusFor(lookup, "1", lastMon, nowZ), "NOT_MARKED"); // past date, other week
+assert.equal(sessionStatusFor(lookup, "1", nextMon, nowZ), null); // future: nothing shown
+assert.equal(sessionStatusLabel("NOT_MARKED"), "Not marked yet");
+assert.equal(sessionStatusLabel("PRESENT"), "Present");
+
+// --- chat: links
+assert.deepEqual(linkify("see https://ku.ac.bd/results, then www.example.com."), [
+  { type: "text", value: "see " },
+  { type: "link", value: "https://ku.ac.bd/results", href: "https://ku.ac.bd/results" },
+  { type: "text", value: ", then " },
+  { type: "link", value: "www.example.com", href: "https://www.example.com/" },
+  { type: "text", value: "." },
+]);
+assert.equal(linkify("no links here").length, 1);
+assert.equal(linkify("bare.com is not linked").some((p) => p.type === "link"), false);
+assert.equal(toSafeHref("javascript:alert(1)"), null);
+assert.equal(toSafeHref("https://trusted.com@evil.com"), null); // credential trick
+assert.equal(linkify("(see https://a.bd/x)").find((p) => p.type === "link")?.value, "https://a.bd/x");
+
+// --- chat: file rules (must match the backend rules)
+assert.equal(validateChatFile({ uri: "f", name: "notes.pdf", size: 1000 }), null);
+assert.match(validateChatFile({ uri: "f", name: "run.exe", size: 10 }) ?? "", /not a supported/);
+assert.match(validateChatFile({ uri: "f", name: "big.zip", size: 16 * 1024 * 1024 }) ?? "", /Maximum size is 15 MB/);
+assert.match(validateChatFile({ uri: "f", name: "a.png", size: 0 }) ?? "", /empty/);
+assert.equal(validateChatFile({ uri: "f", name: "a.png" }), null); // unknown size: the server re-checks
+assert.equal(normalizePickedName({ uri: "f", name: "IMG_1.HEIC", mimeType: "image/jpeg" }), "IMG_1.jpg");
+assert.equal(normalizePickedName({ uri: "f", name: "clip", mimeType: "video/mp4" }), "clip.mp4");
+assert.equal(normalizePickedName({ uri: "f", name: "a.docx", mimeType: "application/zip" }), "a.docx");
+assert.equal(extOf("Report.Final.PDF"), "pdf");
+
+// --- chat: who may send (mirrors the backend)
+assert.equal(canSendMessage("MEMBER", "ALL_MEMBERS", false), true);
+assert.equal(canSendMessage("MEMBER", "SPECIFIC_STUDENTS", false), false);
+assert.equal(canSendMessage("MEMBER", "SPECIFIC_STUDENTS", true), true);
+assert.equal(canSendMessage("MODERATOR", "ADMIN_AND_MODERATOR_ONLY", false), true);
+assert.equal(canSendMessage("MEMBER", "ADMIN_ONLY", true), false);
+assert.equal(canSendMessage("ADMIN", "ADMIN_ONLY", false), true);
+assert.match(sendBlockedReason("MEMBER", "ADMIN_ONLY"), /Only teachers/);
+
+// --- chat: time (Dhaka)
+assert.equal(formatChatTime("2025-12-15T06:30:00Z"), "12:30 PM");
+const nowChat = new Date("2025-12-15T06:30:00Z");
+assert.equal(chatDayLabel("2025-12-15T03:00:00Z", nowChat), "Today");
+assert.equal(chatDayLabel("2025-12-14T10:00:00Z", nowChat), "Yesterday");
+assert.equal(chatDayLabel("2025-12-10T10:00:00Z", nowChat), "Wed, 10 Dec 2025");
+// 20:00Z on the 14th is already 02:00 on the 15th in Dhaka, so it is "Today"
+assert.equal(chatDayLabel("2025-12-14T20:00:00Z", nowChat), "Today");
+
+// --- teacher: attendance state of a class
+assert.equal(taskState({ state: "upcoming" }, false), "PENDING");
+assert.equal(taskState({ state: "ongoing" }, false), "DUE");
+assert.equal(taskState({ state: "ended" }, false), "NOT_TAKEN"); // "Class not taken"
+assert.equal(taskState({ state: "ended" }, true), "TAKEN");
+assert.equal(taskState({ state: "upcoming" }, true), "TAKEN");
+assert.equal(taskState({ state: "ended" }, undefined), "UNKNOWN"); // check still loading or failed
+assert.equal(isActiveOffering("IN_PROGRESS"), true);
+assert.equal(isActiveOffering("completed"), false);
+assert.equal(isActiveOffering("CANCELLED"), false);
+
+// --- teacher: check-marked body matches how the backend stores session times
+const sched = mk("9", "MONDAY", " 11:00 am ", "12:00 pm");
+assert.deepEqual(checkBodyFor(sched, "2025-12-15"), { courseId: "oc-9", sessionDate: "2025-12-15", startTime: "11:00 AM", endTime: "12:00 PM" });
+
+// --- teacher: submitting attendance needs EVERY registered student marked (the backend rejects partial lists)
+const roster = {
+  offeredCourse: { id: "oc-9", courseCode: "CSE 9", courseTitle: "T" },
+  summary: { totalStudents: 3, averageAttendancePercentage: 0 },
+  students: ["s1", "s2", "s3"].map((id) => ({ studentId: id, studentCode: id.toUpperCase(), name: id, totalConductedLectures: 0, totalPresent: 0, totalAbsent: 0, attendancePercentage: 0 })),
+} as AttendanceRoster;
+const partial = buildMarkPayload("oc-9", "sch-9", roster, { s1: "PRESENT", s2: "ABSENT" });
+assert.deepEqual(partial, { ok: false, unmarked: 1 });
+const full = buildMarkPayload("oc-9", "sch-9", roster, { s1: "PRESENT", s2: "ABSENT", s3: "PRESENT" });
+assert.ok(full.ok);
+if (full.ok) {
+  assert.equal(full.payload.classScheduleId, "sch-9"); // always sent: a course may have two classes a day
+  assert.equal(full.payload.attendances.length, 3);
+  assert.deepEqual(full.payload.attendances[1], { studentId: "s2", status: "ABSENT" });
+}
+assert.deepEqual(countMarks(roster, { s1: "PRESENT", s2: "ABSENT" }), { total: 3, present: 1, absent: 1, unmarked: 1 });
+assert.equal(buildMarkPayload("oc", "sc", { ...roster, students: [] }, {}).ok, false);
+
+const checked = {
+  alreadyMarked: true, message: "", session: null,
+  students: [{ attendanceId: "a", status: "ABSENT", student: { id: "s2", studentId: "S2" } }],
+} as CheckMarkedResponse;
+assert.deepEqual(marksFromSession(checked), { s2: "ABSENT" });
+
+// --- teacher: assessment form = the web New Assessment dialog (backend createCourseAssessmentSchema + section rules)
+const ctx = { existingNames: ["Class Test 1"] };
+const good: AssessmentFormValues = { ...EMPTY_ASSESSMENT_FORM, name: "  Assignment 2 ", type: "ASSIGNMENT", maxMarks: "20", section: "SECTION_1" };
+const ok = validateAssessmentForm(good, ctx);
+assert.ok(ok.ok);
+if (ok.ok) {
+  assert.deepEqual(ok.payload, { name: "Assignment 2", type: "ASSIGNMENT", status: "PLANNED", maxMarks: 20, section: "SECTION_1", isRequired: true });
+}
+const bad = (patch: Partial<AssessmentFormValues>, c = ctx) => {
+  const r = validateAssessmentForm({ ...good, ...patch }, c);
+  return r.ok ? {} : r.errors;
+};
+assert.match(bad({ name: "A" }).name ?? "", /at least 2/);
+assert.match(bad({ name: "x".repeat(101) }).name ?? "", /exceed 100/);
+assert.match(bad({ name: "Class Test 1" }).name ?? "", /already has/); // unique per course in the database
+assert.equal(bad({ name: "Class Test 2" }).name, undefined);
+assert.match(bad({ type: null }).type ?? "", /Select a type/);
+assert.ok(bad({ type: "ATTENDANCE" }).type); // marks are entered on the web Create Result page
+assert.ok(bad({ type: "FINAL_EXAM" }).type);
+assert.match(bad({ maxMarks: "" }).maxMarks ?? "", /Enter the maximum marks/);
+assert.match(bad({ maxMarks: "0" }).maxMarks ?? "", /greater than zero/);
+assert.match(bad({ maxMarks: "10000" }).maxMarks ?? "", /9999.99/);
+assert.match(bad({ maxMarks: "12.345" }).maxMarks ?? "", /2 decimal/);
+assert.equal(bad({ maxMarks: "9999.99" }).maxMarks, undefined);
+assert.match(bad({ section: null }).section ?? "", /Select Section 1 or Section 2/); // required for sectional types
+// Midterm never carries a section, even if one was picked before the type changed
+const midterm = validateAssessmentForm({ ...good, type: "MIDTERM", section: "SECTION_2" }, ctx);
+assert.ok(midterm.ok);
+if (midterm.ok) assert.equal(midterm.payload.section, null);
+assert.ok(validateAssessmentForm({ ...good, type: "MIDTERM", section: null }, ctx).ok);
+// Editing keeps an old attendance assessment's own type
+assert.ok(validateAssessmentForm({ ...good, type: "ATTENDANCE", section: null }, { existingNames: [], allowedTypes: ["ATTENDANCE"] }).ok);
+assert.deepEqual(valuesFromAssessment({ name: "CT", type: "LAB", status: "IN_PROGRESS", maxMarks: "15.00", section: "SECTION_2", isRequired: false }), {
+  name: "CT", type: "LAB", status: "IN_PROGRESS", maxMarks: "15", section: "SECTION_2", isRequired: false,
+});
+assert.equal(matchesSectionFilter({ section: null }, "NONE"), true);
+assert.equal(matchesSectionFilter({ section: "SECTION_1" }, "SECTION_2"), false);
+assert.equal(isQuizType("QUIZ"), true);
+
+// --- exam routine (GET /exam/my-routine)
+const zExam = { year: 2027, month: 0, day: 10, weekday: 0, minutes: 11 * 60, dateKey: "2027-01-10" };
+const examItem = (date: string, start: string, end: string) =>
+  ({ examSessionId: date + start, examType: "MIDTERM", examDate: date, startTime: start, endTime: end, room: { buildingNumber: "A", roomNumber: "1" }, course: { courseCode: "CSE 1", title: "T" }, discipline: { name: "CSE" } }) as ExamRoutineItem;
+assert.equal(formatExamDate("2027-01-10"), "Sun, 10 Jan 2027");
+const exams = [examItem("2027-01-12", "10:00", "13:00"), examItem("2027-01-10", "09:00", "10:30"), examItem("2027-01-10", "14:00", "16:00")];
+assert.deepEqual(groupExamsByDate(exams).map(([date, list]) => [date, list.length]), [["2027-01-10", 2], ["2027-01-12", 1]]);
+// at 11:00 on exam day the 09:00-10:30 exam is over, the 14:00 one is next
+assert.equal(upcomingExams(exams, zExam)[0].startTime, "14:00");
+assert.equal(upcomingExams(exams, zExam).length, 2);
+assert.equal(daysUntilExam("2027-01-12", zExam), 2);
+assert.equal(countdownLabel("2027-01-10", zExam), "Today");
+assert.equal(countdownLabel("2027-01-11", zExam), "Tomorrow");
+assert.equal(countdownLabel("2027-01-12", zExam), "In 2 days");
+
+// --- term registration: same window rules as the web page and the backend
+const openTerm = { id: "t", name: "1st Term 2027", academicSession: "2026-27", status: "REGISTRATION_OPEN", isCurrent: true, registrationStart: "2027-01-05T00:00:00.000Z", registrationEnd: "2027-01-15T00:00:00.000Z" } as RegistrationTerm;
+assert.equal(getClosedReason(openTerm, "2027-01-05"), null); // both dates are inclusive
+assert.equal(getClosedReason(openTerm, "2027-01-15"), null);
+assert.match(getClosedReason(openTerm, "2027-01-04") ?? "", /starts on/);
+assert.match(getClosedReason(openTerm, "2027-01-16") ?? "", /ended on/);
+assert.match(getClosedReason({ ...openTerm, status: "IN_PROGRESS" }, "2027-01-10") ?? "", /has ended/);
+assert.match(getClosedReason({ ...openTerm, registrationEnd: null }, "2027-01-10") ?? "", /not set yet/);
+assert.match(getClosedReason(undefined, "2027-01-10") ?? "", /no academic term open/);
+assert.equal(findCurrentTerm([{ ...openTerm, id: "old", isCurrent: false }, openTerm])?.id, "t");
+const offer = (id: string, isCompulsory: boolean, status: string, credit: number | string) =>
+  ({ id, isCompulsory, status, course: { id: "c" + id, courseCode: "C" + id, title: "T", credit } }) as OfferedCourse;
+const offered = [offer("a", true, "OPEN", "3.00"), offer("b", false, "OPEN", 1.5), offer("c", false, "OPEN", 3), offer("d", false, "PLANNED", 3), offer("e", true, "IN_PROGRESS", 3), offer("f", false, "CANCELLED", 3)];
+const open = offered.filter(isOpenForRegistration);
+assert.deepEqual(open.map((c) => c.id), ["a", "b", "c"]);
+assert.deepEqual(selectedCourseIds(open, ["b", "d", "zzz"]), ["a", "b"]); // compulsory always, optional only if open
+assert.equal(totalCredits(open, ["a", "b"]), 4.5);
+assert.deepEqual(buildNotices(offered).map((n) => n.key), ["planned", "in-progress", "ended"]);
+assert.deepEqual(missingForSubmit({ academicYear: "", hasTerm: false, regTerm: "", selectedCount: 0 }), ["academic year", "academic session", "registration term", "at least one course"]);
+
+// --- scope guards: no quiz screens or API calls, and every screen is limited to its role
+const sourceFiles = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(full);
+    return /\.(ts|tsx)$/.test(entry.name) ? [full] : [];
+  });
+const appRoot = join(__dirname, "..", "src");
+sourceFiles(appRoot).forEach((file) => {
+  const text = readFileSync(file, "utf8");
+  // The app never calls a quiz endpoint (quizzes stay on the web).
+  assert.ok(!/["'`]\/quiz(-attempt|-portal)?(\/|["'`?])/.test(text), `quiz endpoint or route in ${file}`);
+  assert.ok(!/quiz-attempt|quizAttempt|attemptQuiz|startQuiz/i.test(text), `quiz attempt code in ${file}`);
+});
+const screensOutsideRoleFolders = sourceFiles(join(appRoot, "app")).filter(
+  (file) => !/[\\/](_layout|login|setup-required)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat)[\\/]/.test(file)
+);
+assert.ok(screensOutsideRoleFolders.length >= 7);
+screensOutsideRoleFolders.forEach((file) =>
+  assert.ok(readFileSync(file, "utf8").includes('<RequireRole role="STUDENT">'), `student-only screen without a role guard: ${file}`)
+);
+assert.ok(readFileSync(join(appRoot, "app", "teacher", "_layout.tsx"), "utf8").includes('role !== "TEACHER"'));
+assert.ok(readFileSync(join(appRoot, "app", "(tabs)", "_layout.tsx"), "utf8").includes("TEACHER"));
+
+console.log("All logic tests passed");

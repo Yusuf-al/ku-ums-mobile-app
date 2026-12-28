@@ -1,0 +1,34 @@
+diff --git a/src/modules/auth/auth.controller.ts b/src/modules/auth/auth.controller.ts
+index 2f60e6d..da20ae7 100644
+--- a/src/modules/auth/auth.controller.ts
++++ b/src/modules/auth/auth.controller.ts
+@@ -38,7 +38,8 @@ const loginUser = catchAsync(
+ );
+ 
+ const refreshToken = catchAsync(async (req: Request, res: Response) => {
+-  const refreshToken = req.cookies.refreshToken;
++  // Browsers send the cookie; the mobile app sends { refreshToken } in the body.
++  const refreshToken = req.cookies.refreshToken ?? req.body?.refreshToken;
+ 
+   const { newAccessToken } = await authService.tokenRefresh(refreshToken);
+   res.cookie("accessToken", newAccessToken, {
+diff --git a/src/socket/socket.auth.ts b/src/socket/socket.auth.ts
+index 1159b11..5023106 100644
+--- a/src/socket/socket.auth.ts
++++ b/src/socket/socket.auth.ts
+@@ -50,8 +50,14 @@ export const socketAuth = async (
+   next: (err?: Error) => void,
+ ) => {
+   try {
++    // Browsers send the httpOnly cookie. The mobile app sends the same access
++    // token in the handshake: io(url, { auth: { token } }).
+     const cookies = parseCookie(socket.handshake.headers.cookie ?? "");
+-    const accessToken = cookies[ACCESS_TOKEN_COOKIE];
++    const handshakeToken =
++      typeof socket.handshake.auth?.token === "string"
++        ? socket.handshake.auth.token
++        : undefined;
++    const accessToken = cookies[ACCESS_TOKEN_COOKIE] ?? handshakeToken;
+ 
+     if (!accessToken) {
+       return next(new Error("Authentication required"));

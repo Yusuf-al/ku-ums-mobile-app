@@ -93,8 +93,10 @@ export default function TeacherMoreScreen() {
       <View style={{ gap: 4 }}>
         <SectionHeader title="Teaching" />
         <Card style={{ paddingVertical: 0 }}>
+          <Row icon="megaphone-outline" label="Announcements" onPress={() => router.push("/announcements" as never)} />
           <Row icon="chatbubbles-outline" label="Course chat" onPress={() => router.push("/chat" as never)} />
           <Row icon="add-circle-outline" label="New assessment" onPress={() => router.push("/teacher/create-assessment" as never)} />
+          <Row icon="bus-outline" label="Bus tracking" onPress={() => router.push("/bus" as never)} />
           <Row icon="calendar-outline" label="Class schedule" onPress={() => router.push("/teacher/schedule" as never)} last />
         </Card>
       </View>

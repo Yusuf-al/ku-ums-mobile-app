@@ -26,11 +26,13 @@ export function getAudience(a: Pick<Announcement, "scope" | "admissionSession" |
 export const getAuthorLine = (a: Pick<Announcement, "author">) =>
   `${a.author.name}, ${AUTHORITY_LABELS[a.author.postedAs] ?? a.author.postedAs}`;
 
-/** Where the same announcement opens on the web portal (attachments are downloaded there). */
-export function webAnnouncementUrl(portalLoginUrl: string, role: "STUDENT" | "TEACHER", id: string): string | null {
-  const origin = portalLoginUrl.match(/^https?:\/\/[^/]+/)?.[0];
-  if (!origin) return null;
-  return `${origin}/${role === "TEACHER" ? "teacher" : "student"}/dashboard/announcements?id=${encodeURIComponent(id)}`;
+/** File names come from the author; keep them safe as a local path. */
+export function safeFileName(name: string): string {
+  const cleaned = name
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  return cleaned.slice(-120) || "attachment";
 }
 
 export function formatFileSize(bytes: number): string {

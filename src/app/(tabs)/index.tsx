@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Avatar, EmptyState, ErrorState, Screen, SectionHeader, Skeleton, SkeletonList, Text } from "@/components/ui";
 import { ClassCard } from "@/components/schedule/ClassCard";
 import { ChatEntryButton } from "@/components/chat/ChatEntryButton";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { AssessmentRow } from "@/components/assessments/AssessmentRow";
 import {
   useAverageAttendance,
@@ -26,8 +27,6 @@ import { buildMarkIndex, isActiveAssessment, sortUpcoming } from "@/lib/assessme
 import { cleanDisciplineName, formatPercent, toNumber } from "@/lib/format";
 import { courseAccents } from "@/theme/tokens";
 import { BrandFooter } from "@/components/Brand";
-import { LatestAnnouncements } from "@/components/announcements/LatestAnnouncements";
-import { useLatestAnnouncements } from "@/hooks/announcements";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -66,8 +65,7 @@ export default function HomeScreen() {
   const classAttendance = useClassAttendance();
   const exams = useExamRoutine();
   const chat = useChatOverview();
-  const announcements = useLatestAnnouncements(); // same query as the card, so pull-to-refresh reloads it
-  const { refreshing, onRefresh } = useRefresh(profile, courses, schedule, assessments, attendance, classAttendance.daily, exams, announcements);
+  const { refreshing, onRefresh } = useRefresh(profile, courses, schedule, assessments, attendance, classAttendance.daily, exams);
 
   const registered = useMemo(() => courses.data ?? [], [courses.data]);
   const instructors = useMemo(() => buildInstructorMap(registered), [registered]);
@@ -120,7 +118,10 @@ export default function HomeScreen() {
             </View>
           </>
         )}
-        <ChatEntryButton unread={chat.totalUnread} />
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          <NotificationBell />
+          <ChatEntryButton unread={chat.totalUnread} />
+        </View>
       </View>
 
       {/* Current term */}
@@ -244,7 +245,6 @@ export default function HomeScreen() {
         )}
       </View>
 
-      <LatestAnnouncements />
       <BrandFooter portal="Student" />
     </Screen>
   );

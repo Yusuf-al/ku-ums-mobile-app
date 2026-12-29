@@ -14,6 +14,7 @@ import {
 } from "@expo-google-fonts/public-sans";
 import { Figtree_600SemiBold, Figtree_700Bold, Figtree_800ExtraBold } from "@expo-google-fonts/figtree";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { BusStaffProvider, useBusStaff } from "@/context/BusStaffContext";
 import { queryClient, startFocusManager } from "@/lib/queryClient";
 import { ThemeProvider, useTheme } from "@/theme/ThemeProvider";
 import { BootError } from "@/components/BootError";
@@ -23,14 +24,16 @@ void SplashScreen.preventAutoHideAsync();
 
 function RootNavigator({ onReady }: { onReady: () => void }) {
   const { status } = useAuth();
+  // Bus staff sign in separately from students and teachers
+  const { status: busStatus } = useBusStaff();
   const { colors, scheme } = useTheme();
 
   // The animated splash stays on top until the session check is done.
   useEffect(() => {
-    if (status !== "booting") onReady();
-  }, [status, onReady]);
+    if (status !== "booting" && busStatus !== "booting") onReady();
+  }, [status, busStatus, onReady]);
 
-  if (status === "booting") return null;
+  if (status === "booting" || busStatus === "booting") return null;
   if (status === "unreachable") return <BootError />;
 
   return (
@@ -47,18 +50,27 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
           <Stack.Screen name="exam-routine" />
           <Stack.Screen name="term-registration" />
           <Stack.Screen name="teacher" />
+          <Stack.Screen name="notifications" />
           <Stack.Screen name="announcements/index" />
           <Stack.Screen name="announcements/[id]" />
           <Stack.Screen name="chat/index" />
           <Stack.Screen name="chat/[courseId]" />
+          <Stack.Screen name="bus/index" />
+          <Stack.Screen name="bus/[id]" />
         </Stack.Protected>
 
         <Stack.Protected guard={status === "needsSetup"}>
           <Stack.Screen name="setup-required" />
         </Stack.Protected>
 
-        <Stack.Protected guard={status === "signedOut"}>
+        <Stack.Protected guard={status === "signedOut" && busStatus === "signedOut"}>
           <Stack.Screen name="login" />
+          <Stack.Screen name="bus-staff/login" />
+        </Stack.Protected>
+
+        {/* A bus phone: no student or teacher is signed in, the bus is */}
+        <Stack.Protected guard={status === "signedOut" && (busStatus === "pending" || busStatus === "signedIn")}>
+          <Stack.Screen name="bus-staff/index" />
         </Stack.Protected>
       </Stack>
     </>
@@ -91,7 +103,9 @@ export default function RootLayout() {
           <QueryClientProvider client={queryClient}>
             <ThemeProvider>
               <AuthProvider>
-                <RootNavigator onReady={() => setNavReady(true)} />
+                <BusStaffProvider>
+                  <RootNavigator onReady={() => setNavReady(true)} />
+                </BusStaffProvider>
               </AuthProvider>
             </ThemeProvider>
           </QueryClientProvider>

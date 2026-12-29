@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthContext";
 import { env } from "@/config/env";
@@ -135,6 +136,12 @@ export default function LoginScreen() {
               </Pressable>
             )}
           </View>
+
+          <Pressable onPress={() => router.push("/bus-staff/login" as never)} accessibilityRole="link" style={{ alignSelf: "center", padding: 12, marginTop: 8 }}>
+            <Text variant="label" color={colors.primary}>
+              Bus driver or staff? Sign in here
+            </Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

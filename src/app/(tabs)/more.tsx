@@ -94,9 +94,11 @@ export default function MoreScreen() {
       <View style={{ gap: 4 }}>
         <SectionHeader title="Academics" />
         <Card style={{ paddingVertical: 0 }}>
+          <Row icon="megaphone-outline" label="Announcements" onPress={() => router.push("/announcements" as never)} />
           <Row icon="book-outline" label="Courses" onPress={() => router.push("/courses" as never)} />
           <Row icon="clipboard-outline" label="Assessments" onPress={() => router.push("/assessments" as never)} />
           <Row icon="time-outline" label="Upcoming classes" onPress={() => router.push("/upcoming-classes" as never)} />
+          <Row icon="bus-outline" label="Bus tracking" onPress={() => router.push("/bus" as never)} />
           <Row icon="document-text-outline" label="Exam routine" onPress={() => router.push("/exam-routine" as never)} />
           <Row icon="create-outline" label="Term registration" onPress={() => router.push("/term-registration" as never)} last />
         </Card>

@@ -1,8 +1,14 @@
 // Run with: npm test
-import { SCOPE_LABELS, blocksToText, decodeEntities, formatFileSize, getAudience, getAuthorLine, htmlToBlocks, webAnnouncementUrl } from "../src/lib/announcements";
+import { notificationIcon, relativeTime, resolveNotificationTarget, unreadBadge } from "../src/lib/notifications";
+import { SCOPE_LABELS, safeFileName, blocksToText, decodeEntities, formatFileSize, getAudience, getAuthorLine, htmlToBlocks } from "../src/lib/announcements";
 import {
   ASSESSMENT_WEIGHT, buildMarksPayload, changedStudents, hasMarkErrors, isMarksEditable, isScaled, lockMessage, marksError, sanitizeMarksInput, scaledMarks, toRow, toRows,
 } from "../src/lib/teacher/marks";
+import {
+  ageLabel, applyLiveUpdate, cleanDeviceId, clockSkewMs, compassPoint, freshnessOf, isFixFresh, isValidCoordinate, isValidDeviceId, parseLiveUpdate, positionAgeMs, sortBuses, speedKmh, toLocationPayload, toMapPoints, validateBusLogin,
+} from "../src/lib/bus/rules";
+import { buildMapHtml, buildPointsScript } from "../src/lib/bus/mapHtml";
+import type { LiveBusList, PublicBus } from "../src/types/bus";
 import "./setup";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -355,9 +361,10 @@ assert.deepEqual(missingForSubmit({ academicYear: "", hasTerm: false, regTerm: "
   assert.equal(getAudience({ scope: "ADMISSION_SESSION", admissionSession: "2025-2026", discipline: { id: "1", name: "CSE" }, school: null }), "Session 2025-2026 · CSE");
   assert.equal(SCOPE_LABELS.ADMISSION_SESSION, "Admission session");
   assert.equal(getAuthorLine({ author: { name: "Dr. A", profileImage: null, postedAs: "SCHOOL_DEAN" } }), "Dr. A, School Dean");
-  assert.equal(webAnnouncementUrl("https://x.netlify.app/login", "STUDENT", "a b"), "https://x.netlify.app/student/dashboard/announcements?id=a%20b");
-  assert.equal(webAnnouncementUrl("https://x.netlify.app/login", "TEACHER", "1"), "https://x.netlify.app/teacher/dashboard/announcements?id=1");
-  assert.equal(webAnnouncementUrl("", "TEACHER", "1"), null);
+  assert.equal(safeFileName("Exam routine.pdf"), "Exam routine.pdf");
+  assert.equal(safeFileName("../../etc/passwd"), "_.._etc_passwd");
+  assert.equal(safeFileName("a:b*c?.pdf"), "a_b_c_.pdf");
+  assert.equal(safeFileName("..."), "attachment");
   assert.equal(formatFileSize(512), "512 B");
   assert.equal(formatFileSize(2048), "2 KB");
   assert.equal(formatFileSize(3 * 1024 * 1024), "3.0 MB");
@@ -386,6 +393,44 @@ assert.deepEqual(missingForSubmit({ academicYear: "", hasTerm: false, regTerm: "
   assert.deepEqual(htmlToBlocks(""), []);
 }
 
+// --- notifications (backend `link` -> screen of the app)
+{
+  const portal = "https://ku.netlify.app/login";
+  const to = (link: string, role: "STUDENT" | "TEACHER") => resolveNotificationTarget(link, role, portal);
+  assert.deepEqual(to("/announcements?id=abc", "STUDENT"), { kind: "app", href: "/announcements/abc" });
+  assert.deepEqual(to("/announcements?id=abc", "TEACHER"), { kind: "app", href: "/announcements/abc" });
+  assert.deepEqual(to("/announcements?tab=mine&id=abc", "TEACHER"), { kind: "app", href: "/announcements/abc" });
+  assert.deepEqual(to("/announcements", "STUDENT"), { kind: "app", href: "/announcements" });
+  assert.deepEqual(to("/announcements?tab=approvals&id=abc", "TEACHER"), {
+    kind: "web",
+    url: "https://ku.netlify.app/teacher/dashboard/announcements?tab=approvals&id=abc",
+  });
+  assert.deepEqual(to("/results", "STUDENT"), { kind: "app", href: "/results" });
+  assert.deepEqual(to("/assessments", "STUDENT"), { kind: "app", href: "/assessments" });
+  assert.deepEqual(to("/assessments", "TEACHER"), { kind: "app", href: "/teacher/assessments" });
+  assert.deepEqual(to("/exam-routine", "STUDENT"), { kind: "app", href: "/exam-routine" });
+  assert.deepEqual(to("/term-registration", "STUDENT"), { kind: "app", href: "/term-registration" });
+  assert.deepEqual(to("/my-courses", "STUDENT"), { kind: "app", href: "/courses" });
+  // Student-only screens never open for a teacher: they fall back to the web portal
+  assert.deepEqual(to("/exam-routine", "TEACHER"), { kind: "web", url: "https://ku.netlify.app/teacher/dashboard/exam-routine" });
+  assert.deepEqual(to("/result-review", "TEACHER"), { kind: "web", url: "https://ku.netlify.app/teacher/dashboard/result-review" });
+  assert.deepEqual(resolveNotificationTarget("/result-review", "TEACHER", ""), { kind: "web", url: null });
+
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  assert.equal(relativeTime("2026-12-29T11:59:40Z", now), "just now");
+  assert.equal(relativeTime("2026-12-29T11:59:00Z", now), "1 minute ago");
+  assert.equal(relativeTime("2026-12-29T11:15:00Z", now), "45 minutes ago");
+  assert.equal(relativeTime("2026-12-29T09:00:00Z", now), "3 hours ago");
+  assert.equal(relativeTime("2026-12-27T12:00:00Z", now), "2 days ago");
+  assert.equal(relativeTime("2026-12-01T12:00:00Z", now), "1 Dec 2026");
+  assert.equal(relativeTime("2026-12-30T12:00:00Z", now), "just now"); // clock skew never shows a negative time
+  assert.equal(relativeTime("nope", now), "");
+  assert.equal(unreadBadge(7), "7");
+  assert.equal(unreadBadge(100), "99+");
+  assert.equal(notificationIcon("ANNOUNCEMENT_PUBLISHED"), "megaphone-outline");
+  assert.equal(notificationIcon("SOMETHING_NEW"), "megaphone-outline");
+}
+
 // --- scope guards: no quiz screens or API calls, and every screen is limited to its role
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -400,11 +445,12 @@ sourceFiles(appRoot).forEach((file) => {
   assert.ok(!/["'`]\/quiz(-attempt|-portal)?(\/|["'`?])/.test(text), `quiz endpoint or route in ${file}`);
   assert.ok(!/quiz-attempt|quizAttempt|attemptQuiz|startQuiz/i.test(text), `quiz attempt code in ${file}`);
   // Announcements are read-only: only the feed and one announcement, never posting, approving or withdrawing.
-  assert.ok(!/\/announcement\/(approvals|approval-route|options|my|attachments)|\/announcement\/[^"'`]*\/(approve|reject|withdraw)/.test(text), `announcement write endpoint in ${file}`);
+  assert.ok(!/\/announcement\/(approvals|approval-route|options|my)|\/announcement\/attachments["'`?]|\/announcement\/[^"'`]*\/(approve|reject|withdraw)/.test(text), `announcement write endpoint in ${file}`);
   assert.ok(!/["'`]\/announcement["'`]/.test(text) || !/method:\s*"(POST|PATCH|PUT|DELETE)"/.test(text.split("/announcement")[1] ?? ""), `announcement write call in ${file}`);
 });
+// Shared by both roles: notifications are per user on the backend (src/app/notifications.tsx).
 const screensOutsideRoleFolders = sourceFiles(join(appRoot, "app")).filter(
-  (file) => !/[\\/](_layout|login|setup-required)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat|announcements)[\\/]/.test(file)
+  (file) => !/[\\/](_layout|login|setup-required|notifications)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat|announcements|bus|bus-staff)[\\/]/.test(file)
 );
 assert.ok(screensOutsideRoleFolders.length >= 7);
 screensOutsideRoleFolders.forEach((file) =>
@@ -415,5 +461,112 @@ assert.ok(sourceFiles(join(appRoot, "app", "announcements")).length === 2);
 assert.ok(readFileSync(join(appRoot, "api", "announcement.api.ts"), "utf8").includes('"/announcement/feed"'));
 assert.ok(readFileSync(join(appRoot, "app", "teacher", "_layout.tsx"), "utf8").includes('role !== "TEACHER"'));
 assert.ok(readFileSync(join(appRoot, "app", "(tabs)", "_layout.tsx"), "utf8").includes("TEACHER"));
+
+
+// ---------- bus tracking ----------
+{
+  const NOW = Date.parse("2026-12-29T10:00:00Z");
+  const bus = (over: Partial<PublicBus> = {}): PublicBus => ({
+    id: "b1", busId: "BUS-01", registrationNumber: "DM-11", route: "Campus - City", isTrackingActive: true,
+    latitude: 22.8, longitude: 89.5, speed: 5, heading: 90, updatedAt: new Date(NOW - 10_000).toISOString(), ...over,
+  });
+  const WINDOW = 120_000;
+
+  // coordinates and the body sent to the server
+  assert.ok(isValidCoordinate(22.8, 89.5) && isValidCoordinate(-90, 180));
+  assert.ok(!isValidCoordinate(91, 0) && !isValidCoordinate(0, 181) && !isValidCoordinate(NaN, 0) && !isValidCoordinate("1", 2));
+  assert.deepEqual(toLocationPayload({ latitude: 22.8123456789, longitude: 89.5, speed: 8.26, heading: 370.4 }), { latitude: 22.812346, longitude: 89.5, speed: 8.3, heading: 10 });
+  assert.deepEqual(toLocationPayload({ latitude: 22.8, longitude: 89.5, speed: -1, heading: -1 }), { latitude: 22.8, longitude: 89.5 });
+  assert.deepEqual(toLocationPayload({ latitude: 22.8, longitude: 89.5, speed: null, heading: null }), { latitude: 22.8, longitude: 89.5 });
+  assert.equal(toLocationPayload({ latitude: 22.8, longitude: 89.5, speed: 500 })?.speed, 100);
+  assert.equal(toLocationPayload({ latitude: 0, longitude: 0 }), null);
+  assert.equal(toLocationPayload({ latitude: 95, longitude: 10 }), null);
+  assert.ok(isFixFresh(NOW - 5_000, NOW) && !isFixFresh(NOW - 30_000, NOW) && !isFixFresh(NOW + 60_000, NOW));
+
+  // live / stale / idle, also with a phone clock that is wrong
+  assert.equal(freshnessOf(bus(), WINDOW, NOW), "live");
+  assert.equal(freshnessOf(bus({ updatedAt: new Date(NOW - 3 * 60_000).toISOString() }), WINDOW, NOW), "stale");
+  assert.equal(freshnessOf(bus({ isTrackingActive: false }), WINDOW, NOW), "idle");
+  assert.equal(freshnessOf(bus({ updatedAt: null }), WINDOW, NOW), "stale");
+  assert.equal(freshnessOf(bus({ latitude: null }), WINDOW, NOW), "stale");
+  const skew = clockSkewMs(new Date(NOW).toISOString(), NOW - 10 * 60_000); // phone is 10 minutes slow
+  assert.equal(skew, 10 * 60_000);
+  assert.equal(freshnessOf(bus(), WINDOW, NOW - 10 * 60_000, skew), "live");
+  assert.equal(clockSkewMs("not a date", NOW), 0);
+  assert.equal(positionAgeMs(null, NOW), null);
+  assert.equal(positionAgeMs(new Date(NOW + 5_000).toISOString(), NOW), 0);
+
+  assert.equal(ageLabel(null), "No position yet");
+  assert.equal(ageLabel(3_000), "just now");
+  assert.equal(ageLabel(40_000), "40 s ago");
+  assert.equal(ageLabel(5 * 60_000), "5 min ago");
+  assert.equal(ageLabel(2 * 3_600_000), "2 h ago");
+  assert.equal(ageLabel(24 * 3_600_000), "1 day ago");
+  assert.equal(speedKmh(10), 36);
+  assert.equal(speedKmh(null), null);
+  assert.equal(speedKmh(-1), null);
+  assert.equal(compassPoint(0), "N");
+  assert.equal(compassPoint(95), "E");
+  assert.equal(compassPoint(359), "N");
+  assert.equal(compassPoint(null), null);
+
+  // the list: live first, then by bus id in natural order
+  const list: LiveBusList = {
+    serverTime: new Date(NOW).toISOString(), liveWindowMs: WINDOW,
+    data: [bus({ id: "i", busId: "BUS-10", isTrackingActive: false }), bus({ id: "a", busId: "BUS-02" }), bus({ id: "s", busId: "BUS-03", updatedAt: new Date(NOW - 9 * 60_000).toISOString() }), bus({ id: "l", busId: "BUS-01" })],
+  };
+  assert.deepEqual(sortBuses(list.data, list, NOW).map((b) => b.id), ["l", "a", "s", "i"]);
+  assert.deepEqual(toMapPoints(list.data, list, NOW).map((p) => p.id).sort(), ["a", "l", "s"]); // the idle bus has nothing to show
+  assert.equal(toMapPoints([bus({ latitude: null })], list, NOW).length, 0);
+
+  // socket updates
+  const update = parseLiveUpdate({ id: "a", busId: "BUS-02", isTrackingActive: true, latitude: 22.9, longitude: 89.6, speed: 3, heading: 10, updatedAt: "2026-12-29T10:00:01Z" });
+  assert.ok(update);
+  const applied = applyLiveUpdate(list, update!);
+  assert.equal(applied.data.find((b) => b.id === "a")?.latitude, 22.9);
+  assert.equal(applied.data.find((b) => b.id === "l")?.latitude, 22.8);
+  assert.equal(applied.liveWindowMs, WINDOW);
+  assert.equal(applyLiveUpdate(list, { ...update!, id: "unknown" }), list);
+  assert.equal(parseLiveUpdate(null), null);
+  assert.equal(parseLiveUpdate({ id: "a" }), null);
+  assert.equal(parseLiveUpdate({ id: "a", busId: "B", isTrackingActive: true, latitude: 999, longitude: 1 })?.latitude, null);
+  assert.equal(parseLiveUpdate({ id: "a", busId: "B", isTrackingActive: false, latitude: null, longitude: null, updatedAt: 5 })?.updatedAt, null);
+
+  // sign-in form and device id
+  assert.ok(validateBusLogin("", "1234"));
+  assert.ok(validateBusLogin("BUS-01", ""));
+  assert.ok(validateBusLogin("x".repeat(61), "1234"));
+  assert.ok(validateBusLogin("BUS-01", "x".repeat(33)));
+  assert.equal(validateBusLogin(" BUS-01 ", "1234"), null);
+  assert.ok(isValidDeviceId("android-9774d56d682e549c") && !isValidDeviceId("short") && !isValidDeviceId("has space in it") && !isValidDeviceId("x".repeat(129)));
+  assert.equal(cleanDeviceId("ios-AB12 CD/34#"), "ios-AB12CD34");
+
+  // the map script cannot be broken out of by a strange bus id
+  const evil = buildPointsScript([{ id: "x", label: "</script><script>alert(1)</script>\u2028", latitude: 1, longitude: 2, heading: null, freshness: "live" }], "x", true);
+  assert.ok(!/<\/?script/i.test(evil) && !evil.includes("\u2028\n"));
+  assert.ok(evil.startsWith("window.__setPoints &&") && evil.endsWith("true;"));
+  const html = buildMapHtml();
+  assert.ok(html.includes("integrity=\"sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=\"") && html.includes("integrity=\"sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=\""));
+  assert.ok(!html.includes("innerHTML"));
+
+  // bus staff stay apart from users, and users never reach the admin endpoints
+  const read = (...parts: string[]) => readFileSync(join(appRoot, ...parts), "utf8");
+  const http = read("lib", "bus", "busHttp.ts");
+  assert.ok(http.includes('credentials: "omit"') && !/from "@\/lib\/session"/.test(http) && !http.includes("getToken("));
+  assert.ok(!/BusStaff|useBusStaff/.test(read("context", "AuthContext.tsx")));
+  assert.ok(!/AuthContext|lib\/session/.test(read("context", "BusStaffContext.tsx")) && !/AuthContext|lib\/session/.test(read("lib", "bus", "busSession.ts")));
+  assert.ok(read("lib", "bus", "busSession.ts").includes("ku_ums_bus_token") && !read("lib", "session.ts").includes("ku_ums_bus"));
+  const busApi = read("api", "bus.api.ts");
+  assert.ok(busApi.includes('requestData<LiveBusList>("/bus/live"'));
+  sourceFiles(appRoot).forEach((file) => {
+    const text = readFileSync(file, "utf8");
+    // Managing buses and approving phones is the Super Admin's job on the web
+    assert.ok(!/\/device\/(approve|revoke|reset)|\/bus\/[^"'`]*\/active|(requestData|busRequestData)(<[^()]*>)?\(\s*["'`]\/bus["'`]/.test(text), `bus admin endpoint in ${file}`);
+    // Bus staff screens never ask for user data, and the user screens never use the bus token
+    if (/[\\/]bus-staff[\\/]/.test(file)) assert.ok(!/useAuth\(/.test(text), `user session used on a bus staff screen: ${file}`);
+    if (/[\\/]app[\\/]bus[\\/]/.test(file)) assert.ok(!/useBusStaff\(|getBusToken/.test(text), `bus token used on a viewer screen: ${file}`);
+  });
+  assert.ok(read("app", "_layout.tsx").includes('busStatus === "signedOut"'));
+}
 
 console.log("All logic tests passed");

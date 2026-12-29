@@ -1,26 +1,52 @@
-import { Linking, Pressable, View } from "react-native";
+import { useState } from "react";
+import { ActivityIndicator, Alert, Platform, Pressable, View } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Badge, Card, EmptyState, ErrorState, Screen, ScreenHeader, SkeletonList, Text } from "@/components/ui";
 import { RichText } from "@/components/announcements/RichText";
 import { useAnnouncement } from "@/hooks/announcements";
 import { useRefresh } from "@/hooks/useRefresh";
-import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/theme/ThemeProvider";
-import { env } from "@/config/env";
 import { formatIsoDateTime } from "@/lib/datetime";
 import { ApiError } from "@/lib/http";
-import { formatFileSize, getAudience, getAuthorLine, webAnnouncementUrl } from "@/lib/announcements";
+import { formatFileSize, getAudience, getAuthorLine } from "@/lib/announcements";
+import { downloadAttachment, forgetDownloadFolder } from "@/lib/announcementDownload";
+import type { AnnouncementAttachment } from "@/types/announcement";
 
 export default function AnnouncementScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useTheme();
-  const { role } = useAuth();
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const query = useAnnouncement(id);
   const { refreshing, onRefresh } = useRefresh(query);
   const data = query.data;
   const notFound = query.error instanceof ApiError && query.error.isNotFound;
-  const webUrl = role === "STUDENT" || role === "TEACHER" ? webAnnouncementUrl(env.webPortalUrl, role, id) : null;
+
+  const saveFile = async (file: AnnouncementAttachment, askFolder = false): Promise<void> => {
+    if (downloadingId) return;
+    setDownloadingId(file.id);
+    try {
+      const result = await downloadAttachment(file, { askFolder });
+      if (result.kind === "saved") {
+        Alert.alert("Downloaded", `${file.fileName} was saved to "${result.folder}".`, [
+          { text: "OK", style: "cancel" },
+          { text: "Open", onPress: () => void result.open().catch(() => undefined) },
+          {
+            text: "Change folder",
+            onPress: () => {
+              void forgetDownloadFolder();
+              setDownloadingId(null);
+              void saveFile(file, true);
+            },
+          },
+        ]);
+      }
+    } catch (error) {
+      Alert.alert("Couldn't download the file", error instanceof Error && error.message ? error.message : "Please check your connection and try again.");
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   return (
     <Screen edges={["top", "bottom"]} header={<ScreenHeader back title="Announcement" />} onRefresh={onRefresh} refreshing={refreshing}>
@@ -50,10 +76,10 @@ export default function AnnouncementScreen() {
               {data.attachments.map((file) => (
                 <Pressable
                   key={file.id}
-                  disabled={!webUrl}
-                  onPress={() => webUrl && void Linking.openURL(webUrl).catch(() => undefined)}
-                  accessibilityRole="link"
-                  accessibilityLabel={`${file.fileName}, open on the web portal to download`}
+                  disabled={!!downloadingId}
+                  onPress={() => void saveFile(file)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Download ${file.fileName}`}
                 >
                   <Card style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                     <Ionicons name="document-text-outline" size={22} color={colors.primary} />
@@ -65,13 +91,19 @@ export default function AnnouncementScreen() {
                         {formatFileSize(file.fileSize)}
                       </Text>
                     </View>
-                    {webUrl && <Ionicons name="open-outline" size={18} color={colors.mutedForeground} />}
+                    {downloadingId === file.id ? (
+                      <ActivityIndicator color={colors.primary} />
+                    ) : (
+                      <Ionicons name="download-outline" size={20} color={colors.primary} />
+                    )}
                   </Card>
                 </Pressable>
               ))}
-              <Text variant="caption" muted>
-                Files open on the web portal, where you can download them.
-              </Text>
+              {Platform.OS === "android" && (
+                <Text variant="caption" muted>
+                  {"The first time, you choose a folder for downloads (Android doesn't allow the Downloads folder itself, so make a folder inside it, such as \"KU UMS\"). After that, files save there directly."}
+                </Text>
+              )}
             </View>
           )}
         </>

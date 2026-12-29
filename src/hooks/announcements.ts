@@ -4,21 +4,11 @@ import type { AnnouncementScope } from "@/types/announcement";
 
 export const announcementKeys = {
   all: ["announcements"] as const,
-  latest: ["announcements", "latest"] as const,
   feed: (scope: AnnouncementScope | null, search: string) => ["announcements", "feed", scope, search] as const,
   detail: (id: string) => ["announcements", "detail", id] as const,
 };
 
-export const LATEST_COUNT = 3;
 const PAGE_SIZE = 10;
-
-/** The newest few, for Home (same as the web dashboard card: limit 3). */
-export const useLatestAnnouncements = () =>
-  useQuery({
-    queryKey: announcementKeys.latest,
-    queryFn: ({ signal }) => getAnnouncementFeedApi({ limit: LATEST_COUNT }, { signal }),
-    select: (page) => page.data,
-  });
 
 export function useAnnouncementFeed(scope: AnnouncementScope | null, search: string) {
   return useInfiniteQuery({

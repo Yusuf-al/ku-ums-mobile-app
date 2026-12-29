@@ -52,6 +52,14 @@ export interface ChatAttachment {
   fileResourceType: ChatResourceType;
 }
 
+/** Only on messages that are still on this phone. */
+export interface LocalMessageState {
+  status: "sending" | "failed";
+  /** Upload percentage, or null when there is nothing to upload. */
+  progress: number | null;
+  error?: string;
+}
+
 export interface ChatMessage {
   id: string;
   chatGroupId: string;
@@ -72,6 +80,7 @@ export interface ChatMessage {
   sender: ChatMember;
   replyTo: ChatReplyPreview | null;
   readReceipts: ChatReadReceipt[];
+  local?: LocalMessageState;
 }
 
 export interface ChatGroup {

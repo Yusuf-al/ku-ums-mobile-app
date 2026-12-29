@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
 import {
   useInfiniteQuery,
   useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { chatApi } from "@/api/chat.api";
 import { useAuth } from "@/context/AuthContext";
 import { useAssignedCourses } from "@/hooks/teacher";
 import { useRegisteredCourses } from "@/hooks/queries";
 import { isActiveOffering } from "@/lib/teacher/attendance";
-import { emitWithAck, getChatSocket } from "@/lib/chat/socket";
+import { createOutboxItem, hasGap, mergeMessages, messageType, withOutbox, type OutboxItem } from "@/lib/chat/outbox";
+import { emitWithAck, getChatSocket, SocketTimeoutError } from "@/lib/chat/socket";
+import { uploadChatAttachment, type PickedFile, type UploadHandle } from "@/lib/chat/upload";
 import type {
-  ChatAttachment,
   ChatGroup,
+  ChatMember,
   ChatMessage,
   ChatReadReceipt,
   MessagesPage,
@@ -25,11 +29,18 @@ type MessagesCache = InfiniteData<MessagesPage, string | undefined>;
 
 const PAGE_SIZE = 30;
 const TYPING_TTL_MS = 5_000;
+/** Without a live connection the newest messages are fetched this often. */
+const OFFLINE_SYNC_MS = 4_000;
+/** With one, this only catches an event that got lost. */
+const LIVE_SYNC_MS = 20_000;
+const PREVIEW_SYNC_MS = 20_000;
+const SEND_TIMEOUT_MS = 8_000;
 
 export const chatKeys = {
   group: (courseId: string) => ["chat", "group", courseId] as const,
   members: (groupId: string) => ["chat", "members", groupId] as const,
   messages: (groupId: string) => ["chat", "messages", groupId] as const,
+  outbox: (groupId: string) => ["chat", "outbox", groupId] as const,
   preview: (groupId: string) => ["chat", "preview", groupId] as const,
 };
 
@@ -143,6 +154,8 @@ export function useChatOverview({ live = true }: { live?: boolean } = {}) {
       queryFn: ({ signal }: { signal: AbortSignal }) => chatApi.getMessages(groupId, { limit: PAGE_SIZE }, signal),
       enabled: Boolean(groupId),
       staleTime: 15_000,
+      // Live updates come over the socket. Without it, look every now and then.
+      refetchInterval: () => (live && !getChatSocket().connected ? PREVIEW_SYNC_MS : false),
     })),
   });
 
@@ -206,6 +219,112 @@ export function useChatOverview({ live = true }: { live?: boolean } = {}) {
   };
 }
 
+/* --------------------------------- sending --------------------------------- */
+
+const uploads = new Map<string, UploadHandle>();
+/** One line per group, so messages arrive in the order they were written. */
+const sendQueues = new Map<string, Promise<void>>();
+
+const readOutbox = (qc: QueryClient, groupId: string) => qc.getQueryData<OutboxItem[]>(chatKeys.outbox(groupId)) ?? [];
+
+const findInOutbox = (qc: QueryClient, groupId: string, id: string) =>
+  readOutbox(qc, groupId).find((item) => item.message.id === id);
+
+function patchOutbox(qc: QueryClient, groupId: string, id: string, fn: (item: OutboxItem) => OutboxItem) {
+  qc.setQueryData<OutboxItem[]>(chatKeys.outbox(groupId), (old) => old?.map((item) => (item.message.id === id ? fn(item) : item)));
+}
+
+function removeFromOutbox(qc: QueryClient, groupId: string, id: string) {
+  qc.setQueryData<OutboxItem[]>(chatKeys.outbox(groupId), (old) => old?.filter((item) => item.message.id !== id));
+}
+
+const setProgress = (qc: QueryClient, groupId: string, id: string, progress: number | null) =>
+  patchOutbox(qc, groupId, id, (item) => ({ ...item, message: { ...item.message, local: { status: "sending", progress } } }));
+
+/** Adds or replaces saved messages in the open room and refreshes the chat list. */
+function storeMessages(qc: QueryClient, groupId: string, incoming: ChatMessage[]) {
+  const valid = incoming.filter(isChatMessage);
+  if (!valid.length) return;
+
+  let changed = false;
+  qc.setQueryData<MessagesCache>(chatKeys.messages(groupId), (old) => {
+    if (!old) return old;
+    const pages = mergeMessages(old.pages, valid);
+    if (pages === old.pages) return old;
+    changed = true;
+    return { ...old, pages };
+  });
+  if (changed) void qc.invalidateQueries({ queryKey: chatKeys.preview(groupId) });
+}
+
+async function transmit(groupId: string, { message, attachment }: OutboxItem): Promise<ChatMessage> {
+  const body = {
+    content: message.content ?? "",
+    type: messageType(attachment?.fileResourceType),
+    replyToMessageId: message.replyToMessageId,
+    attachment,
+    // The server saves a message with the same clientId only once
+    clientId: message.id,
+  };
+
+  const socket = getChatSocket();
+  if (socket.connected) {
+    try {
+      return await emitWithAck<ChatMessage>(socket, "message:send", { groupId, ...body }, SEND_TIMEOUT_MS);
+    } catch (error) {
+      // The server refused it: say so. No answer: the connection is probably dead, so use REST.
+      if (!(error instanceof SocketTimeoutError)) throw error;
+    }
+  }
+  return chatApi.createMessage(groupId, body);
+}
+
+/**
+ * Uploads the file (if any) and sends the message. It keeps going when the user leaves the room.
+ * An item that is gone from the outbox was removed by the user or by a sign-out, so it is not sent.
+ */
+async function deliver(qc: QueryClient, groupId: string, id: string): Promise<void> {
+  try {
+    const item = findInOutbox(qc, groupId, id);
+    if (!item) return;
+
+    if (item.file && !item.attachment) {
+      const upload = uploadChatAttachment(groupId, item.file, (percent) => setProgress(qc, groupId, id, percent));
+      uploads.set(id, upload);
+      try {
+        const attachment = await upload.promise;
+        patchOutbox(qc, groupId, id, (current) => ({ ...current, attachment }));
+      } finally {
+        uploads.delete(id);
+      }
+      setProgress(qc, groupId, id, null);
+    }
+
+    const send = async () => {
+      const ready = findInOutbox(qc, groupId, id);
+      if (!ready) return;
+      const saved = await transmit(groupId, ready);
+      if (!isChatMessage(saved)) throw new Error("The server sent an unexpected answer.");
+      if (!findInOutbox(qc, groupId, id)) return; // signed out in the meantime
+      storeMessages(qc, groupId, [saved]);
+      removeFromOutbox(qc, groupId, id);
+    };
+
+    const turn = (sendQueues.get(groupId) ?? Promise.resolve()).then(send);
+    sendQueues.set(
+      groupId,
+      turn.catch(() => undefined)
+    );
+    await turn;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Could not send. Try again.";
+    patchOutbox(qc, groupId, id, (item) => ({
+      ...item,
+      message: { ...item.message, local: { status: "failed", progress: null, error: reason } },
+    }));
+  }
+}
+
 /* ---------------------------------- the room --------------------------------- */
 
 export function useChatRoom(groupId: string) {
@@ -224,10 +343,20 @@ export function useChatRoom(groupId: string) {
   });
 
   // pages[0] is newest; display oldest -> newest.
-  const messages = useMemo(
+  const saved = useMemo(
     () => [...(query.data?.pages ?? [])].reverse().flatMap((page) => page.messages),
     [query.data]
   );
+
+  // Never fetched: it only holds what this phone is still sending.
+  const { data: outbox } = useQuery({
+    queryKey: chatKeys.outbox(groupId),
+    queryFn: () => readOutbox(qc, groupId),
+    enabled: false,
+    initialData: [] as OutboxItem[],
+    gcTime: Infinity,
+  });
+  const messages = useMemo(() => withOutbox(saved, outbox), [saved, outbox]);
 
   const patchAll = useCallback(
     (fn: (list: ChatMessage[]) => ChatMessage[]) => {
@@ -238,32 +367,25 @@ export function useChatRoom(groupId: string) {
     [qc, key]
   );
 
-  const upsertMessage = useCallback(
-    (message: ChatMessage) => {
-      if (!isChatMessage(message)) return;
+  const upsertMessage = useCallback((message: ChatMessage) => storeMessages(qc, groupId, [message]), [qc, groupId]);
 
-      qc.setQueryData<MessagesCache>(key, (old) => {
-        if (!old) return old;
-        const exists = old.pages.some((page) => page.messages.some((item) => item.id === message.id));
-
-        if (exists) {
-          return {
-            ...old,
-            pages: old.pages.map((page) => ({
-              ...page,
-              messages: page.messages.map((item) => (item.id === message.id ? message : item)),
-            })),
-          };
-        }
-
-        const [first, ...rest] = old.pages;
-        return first ? { ...old, pages: [{ ...first, messages: [...first.messages, message] }, ...rest] } : old;
-      });
-
-      qc.invalidateQueries({ queryKey: chatKeys.preview(groupId) });
-    },
-    [qc, key, groupId]
-  );
+  /** Fetches the newest messages and adds what is missing. Errors are ignored: it runs again soon. */
+  const syncing = useRef(false);
+  const sync = useCallback(async () => {
+    if (!groupId || syncing.current) return;
+    syncing.current = true;
+    try {
+      const newest = await chatApi.getMessages(groupId, { limit: PAGE_SIZE });
+      const loaded = qc.getQueryData<MessagesCache>(key);
+      if (!loaded) return;
+      if (hasGap(loaded.pages, newest)) await qc.invalidateQueries({ queryKey: key });
+      else storeMessages(qc, groupId, newest.messages);
+    } catch (error) {
+      if (__DEV__) console.warn("Could not sync the chat:", error);
+    } finally {
+      syncing.current = false;
+    }
+  }, [qc, key, groupId]);
 
   const applyReceipts = useCallback(
     (receipts: Receipt[]) => {
@@ -296,14 +418,11 @@ export function useChatRoom(groupId: string) {
       socket.emit("chat:join", { groupId }, (ack?: { success: boolean; message?: string }) => {
         setConnected(Boolean(ack?.success));
         if (!ack?.success && __DEV__) console.warn("Chat room join failed:", ack?.message);
+        // Catch up on anything that arrived before the server started sending us this room.
+        void sync();
       });
     };
 
-    const onConnect = () => {
-      joinRoom();
-      // Catch up on anything that arrived while disconnected.
-      qc.invalidateQueries({ queryKey: key });
-    };
     const onDisconnect = () => setConnected(false);
     const onConnectError = (error: Error) => {
       if (__DEV__) console.warn("Socket connection error:", error.message);
@@ -312,6 +431,12 @@ export function useChatRoom(groupId: string) {
 
     const onNew = (message: ChatMessage) => {
       if (message?.chatGroupId === groupId) upsertMessage(message);
+    };
+    // Only when it is loaded: an edited old message must not appear at the bottom.
+    const onUpdated = (message: ChatMessage) => {
+      if (message?.chatGroupId !== groupId || !isChatMessage(message)) return;
+      patchAll((list) => (list.some((m) => m.id === message.id) ? list.map((m) => (m.id === message.id ? message : m)) : list));
+      qc.invalidateQueries({ queryKey: chatKeys.preview(groupId) });
     };
     const onDeleted = (payload: { id: string; chatGroupId: string }) => {
       if (payload?.chatGroupId === groupId) patchAll((list) => list.filter((m) => m.id !== payload.id));
@@ -332,11 +457,11 @@ export function useChatRoom(groupId: string) {
     };
     const onGroupUpdated = () => qc.invalidateQueries({ queryKey: ["chat", "group"] });
 
-    socket.on("connect", onConnect);
+    socket.on("connect", joinRoom);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
     socket.on("message:new", onNew);
-    socket.on("message:updated", onNew);
+    socket.on("message:updated", onUpdated);
     socket.on("message:deleted", onDeleted);
     socket.on("message:read:updated", onReadUpdated);
     socket.on("typing:start", onTypingStart);
@@ -348,18 +473,34 @@ export function useChatRoom(groupId: string) {
     // No chat:leave on unmount: the chat list and Home badge keep the room joined
     // for live unread counts, and the socket is closed on sign-out.
     return () => {
-      socket.off("connect", onConnect);
+      socket.off("connect", joinRoom);
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onConnectError);
       socket.off("message:new", onNew);
-      socket.off("message:updated", onNew);
+      socket.off("message:updated", onUpdated);
       socket.off("message:deleted", onDeleted);
       socket.off("message:read:updated", onReadUpdated);
       socket.off("typing:start", onTypingStart);
       socket.off("typing:stop", onTypingStop);
       socket.off("group:updated", onGroupUpdated);
     };
-  }, [groupId, key, qc, upsertMessage, patchAll, applyReceipts]);
+  }, [groupId, qc, upsertMessage, patchAll, applyReceipts, sync]);
+
+  // The socket delivers messages at once. This keeps the chat moving when it cannot.
+  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      setAppActive(state === "active");
+      if (state === "active") void sync();
+    });
+    return () => sub.remove();
+  }, [sync]);
+
+  useEffect(() => {
+    if (!groupId || !appActive) return;
+    const timer = setInterval(() => void sync(), connected ? LIVE_SYNC_MS : OFFLINE_SYNC_MS);
+    return () => clearInterval(timer);
+  }, [groupId, appActive, connected, sync]);
 
   // Expire typing indicators if typing:stop is missed.
   useEffect(() => {
@@ -371,28 +512,33 @@ export function useChatRoom(groupId: string) {
     return () => clearInterval(timer);
   }, [typing]);
 
+  /** Shows the message at once and sends it in the background. */
   const send = useCallback(
-    async (input: { content?: string; replyToMessageId?: string | null; attachment?: ChatAttachment | null }) => {
-      const body = {
-        content: input.content ?? "",
-        type: input.attachment
-          ? input.attachment.fileResourceType === "image"
-            ? ("IMAGE" as const)
-            : ("FILE" as const)
-          : ("TEXT" as const),
-        replyToMessageId: input.replyToMessageId ?? null,
-        attachment: input.attachment ?? null,
-      };
-
-      const socket = getChatSocket();
-      const saved = socket.connected
-        ? await emitWithAck<ChatMessage>(socket, "message:send", { groupId, ...body })
-        : await chatApi.createMessage(groupId, body);
-
-      upsertMessage(saved);
-      return saved;
+    (input: { content: string; replyTo: ChatMessage | null; file: PickedFile | null; sender: ChatMember }) => {
+      const item = createOutboxItem({ groupId, ...input });
+      qc.setQueryData<OutboxItem[]>(chatKeys.outbox(groupId), (old) => [...(old ?? []), item]);
+      void deliver(qc, groupId, item.message.id);
     },
-    [groupId, upsertMessage]
+    [qc, groupId]
+  );
+
+  const retry = useCallback(
+    (messageId: string) => {
+      const item = findInOutbox(qc, groupId, messageId);
+      if (item?.message.local?.status !== "failed") return;
+      setProgress(qc, groupId, messageId, item.file && !item.attachment ? 0 : null);
+      void deliver(qc, groupId, messageId);
+    },
+    [qc, groupId]
+  );
+
+  /** Drops an unsent message, and stops its upload. */
+  const discard = useCallback(
+    (messageId: string) => {
+      removeFromOutbox(qc, groupId, messageId);
+      uploads.get(messageId)?.cancel();
+    },
+    [qc, groupId]
   );
 
   const edit = useCallback(
@@ -453,8 +599,11 @@ export function useChatRoom(groupId: string) {
     isFetchingOlder: query.isFetchingNextPage,
     fetchOlder: query.fetchNextPage,
     connected,
+    appActive,
     typingUserIds: Object.keys(typing),
     send,
+    retry,
+    discard,
     edit,
     markRead,
     notifyTyping,

@@ -30,6 +30,7 @@ export const chatApi = {
       type?: "TEXT" | "IMAGE" | "FILE";
       replyToMessageId?: string | null;
       attachment?: ChatAttachment | null;
+      clientId?: string;
     }
   ) => requestData<ChatMessage>(`/chat/groups/${groupId}/messages`, { method: "POST", body: payload }),
 

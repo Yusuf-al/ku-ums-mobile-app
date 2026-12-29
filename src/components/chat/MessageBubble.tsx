@@ -57,6 +57,10 @@ export function MessageBubble({
 
   const seen = (message.readReceipts ?? []).filter((r) => r.memberId !== message.senderId).length;
   const everyone = recipientCount > 0 && seen >= recipientCount;
+  // Set while the message is still on this phone
+  const local = message.local;
+  const failed = local?.status === "failed";
+  const localLabel = failed ? "Not sent. Tap to try again" : local?.progress != null ? `Uploading ${local.progress}%` : "Sending…";
   const seenLabel = seen === 0 ? "Sent" : everyone ? "Seen by everyone" : `Seen by ${seen}`;
 
   // Messenger-style grouping: tighten the corners that touch a neighbouring bubble.
@@ -101,6 +105,7 @@ export function MessageBubble({
         )}
 
         <Pressable
+          onPress={failed ? () => onActions(message) : undefined}
           onLongPress={() => onActions(message)}
           delayLongPress={250}
           accessibilityHint="Long press for reply and more options"
@@ -141,7 +146,11 @@ export function MessageBubble({
             </Pressable>
           )}
 
-          {hasAttachment && <MessageAttachment message={message} mine={mine} />}
+          {hasAttachment && (
+            <View pointerEvents={local ? "none" : "auto"} style={{ opacity: local ? 0.6 : 1 }}>
+              <MessageAttachment message={message} mine={mine} />
+            </View>
+          )}
 
           {hasText && <LinkifiedText text={message.content ?? ""} mine={mine} color={textColor} />}
 
@@ -154,7 +163,10 @@ export function MessageBubble({
             <Text variant="caption" color={metaColor} style={{ fontSize: 10 }}>
               {formatChatTime(message.createdAt)}
             </Text>
-            {mine && (
+            {!!local && (
+              <Ionicons name={failed ? "alert-circle" : "time-outline"} size={14} color={failed ? "#FFB4AB" : "rgba(255,255,255,0.6)"} />
+            )}
+            {mine && !local && (
               <Pressable onPress={() => onShowSeen(message)} hitSlop={8} accessibilityLabel={`${seenLabel}. Show details`}>
                 <Ionicons
                   name={seen === 0 ? "checkmark" : "checkmark-done"}
@@ -166,7 +178,15 @@ export function MessageBubble({
           </View>
         </Pressable>
 
-        {mine && isLast && (
+        {!!local && (failed || isLast || local.progress != null) && (
+          <Pressable onPress={() => onActions(message)} hitSlop={6} style={{ paddingHorizontal: 4, marginTop: 3 }}>
+            <Text variant="caption" color={failed ? colors.destructive : colors.mutedForeground}>
+              {localLabel}
+            </Text>
+          </Pressable>
+        )}
+
+        {mine && isLast && !local && (
           <Pressable onPress={() => onShowSeen(message)} hitSlop={6} style={{ paddingHorizontal: 4, marginTop: 3 }}>
             <Text variant="caption" color={seen > 0 ? colors.primary : colors.mutedForeground}>
               {seenLabel}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -114,11 +115,13 @@ export default function RootLayout() {
         <SafeAreaProvider>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider>
-              <AuthProvider>
-                <BusStaffProvider>
-                  <RootNavigator onReady={() => setNavReady(true)} />
-                </BusStaffProvider>
-              </AuthProvider>
+              <KeyboardProvider>
+                <AuthProvider>
+                  <BusStaffProvider>
+                    <RootNavigator onReady={() => setNavReady(true)} />
+                  </BusStaffProvider>
+                </AuthProvider>
+              </KeyboardProvider>
             </ThemeProvider>
           </QueryClientProvider>
         </SafeAreaProvider>

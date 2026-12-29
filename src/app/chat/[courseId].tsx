@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Platform, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { router, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { EmptyState, ErrorState, Skeleton, Text } from "@/components/ui";
@@ -11,7 +12,8 @@ import { isUnread, useChatCourses, useChatGroupByCourse, useChatMembers, useChat
 import { useTheme } from "@/theme/ThemeProvider";
 import { canSendMessage, POLICY_SHORT, sendBlockedReason } from "@/lib/chat/permission";
 import { chatDayKey, chatDayLabel } from "@/lib/chat/time";
-import type { ChatAttachment, ChatMember, ChatMessage } from "@/types/chat";
+import type { PickedFile } from "@/lib/chat/upload";
+import type { ChatMember, ChatMessage } from "@/types/chat";
 
 export default function ChatRoomScreen() {
   const { courseId } = useLocalSearchParams<{ courseId: string }>();
@@ -49,14 +51,8 @@ export default function ChatRoomScreen() {
   const listRef = useRef<FlatList<ChatMessage>>(null);
 
   /* ---- mark incoming messages as read while the room is open and the app is active ---- */
-  const [appActive, setAppActive] = useState(AppState.currentState === "active");
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (state) => setAppActive(state === "active"));
-    return () => sub.remove();
-  }, []);
-
   const requested = useRef(new Set<string>());
-  const markRead = room.markRead;
+  const { markRead, appActive } = room;
   const myId = me?.id;
   useEffect(() => {
     if (!myId || !appActive) return;
@@ -85,14 +81,34 @@ export default function ChatRoomScreen() {
     [data]
   );
 
-  const submit = async (content: string, attachment?: ChatAttachment) => {
-    if (editing) {
-      await room.edit(editing.id, content);
-      setEditing(null);
-      return;
-    }
-    await room.send({ content, replyToMessageId: replyTo?.id ?? null, attachment: attachment ?? null });
+  const send = (content: string, file: PickedFile | null) => {
+    if (!me) return;
+    room.send({ content, replyTo, file, sender: me });
     setReplyTo(null);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  };
+
+  const saveEdit = async (content: string) => {
+    if (!editing) return;
+    await room.edit(editing.id, content);
+    setEditing(null);
+  };
+
+  // A message that is not on the server yet cannot be replied to or edited.
+  const openActions = (message: ChatMessage) => {
+    if (!message.local) return setActionsFor(message);
+    if (message.local.status === "failed") {
+      Alert.alert("Message not sent", message.local.error, [
+        { text: "Try again", onPress: () => room.retry(message.id) },
+        { text: "Delete", style: "destructive", onPress: () => room.discard(message.id) },
+        { text: "Cancel", style: "cancel" },
+      ]);
+    } else if (message.local.progress !== null) {
+      Alert.alert("Uploading file", undefined, [
+        { text: "Cancel upload", style: "destructive", onPress: () => room.discard(message.id) },
+        { text: "Keep uploading", style: "cancel" },
+      ]);
+    }
   };
 
   const title = course?.code ?? group?.name ?? "Course chat";
@@ -151,7 +167,8 @@ export default function ChatRoomScreen() {
     <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1, backgroundColor: colors.background }}>
       {header}
 
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      {/* Follows the keyboard frame by frame. Android draws the app behind the keyboard, so it needs this too. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         {room.isLoading ? (
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             <ActivityIndicator color={colors.primary} />
@@ -214,7 +231,7 @@ export default function ChatRoomScreen() {
                     isLast={isLast}
                     membersById={membersById}
                     recipientCount={Math.max(activeCount - 1, 0)}
-                    onActions={setActionsFor}
+                    onActions={openActions}
                     onShowSeen={setSeenFor}
                     onJumpTo={jumpTo}
                   />
@@ -231,7 +248,6 @@ export default function ChatRoomScreen() {
         )}
 
         <MessageComposer
-          groupId={group.id}
           canSend={allowed}
           blockedReason={sendBlockedReason(me.role, policy)}
           replyTo={replyTo}
@@ -241,7 +257,8 @@ export default function ChatRoomScreen() {
             setReplyTo(null);
             setEditing(null);
           }}
-          onSubmit={submit}
+          onSend={send}
+          onSaveEdit={saveEdit}
           onTyping={room.notifyTyping}
         />
       </KeyboardAvoidingView>

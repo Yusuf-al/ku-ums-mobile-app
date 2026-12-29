@@ -11,46 +11,43 @@ import {
   formatFileSize,
   getResourceType,
   normalizePickedName,
-  uploadChatAttachment,
   validateChatFile,
   type PickedFile,
-  type UploadHandle,
 } from "@/lib/chat/upload";
-import type { ChatAttachment, ChatMember, ChatMessage } from "@/types/chat";
+import type { ChatMember, ChatMessage } from "@/types/chat";
 
 interface MessageComposerProps {
-  groupId: string;
   canSend: boolean;
   blockedReason: string;
   replyTo: ChatMessage | null;
   editing: ChatMessage | null;
   membersById: Map<string, ChatMember>;
   onCancelContext: () => void;
-  onSubmit: (content: string, attachment?: ChatAttachment) => Promise<void>;
+  /** Returns at once: the message is sent in the background. */
+  onSend: (content: string, file: PickedFile | null) => void;
+  onSaveEdit: (content: string) => Promise<void>;
   onTyping: (isTyping: boolean) => void;
 }
 
 const MAX_LENGTH = 5000;
 
 export function MessageComposer({
-  groupId,
   canSend,
   blockedReason,
   replyTo,
   editing,
   membersById,
   onCancelContext,
-  onSubmit,
+  onSend,
+  onSaveEdit,
   onTyping,
 }: MessageComposerProps) {
   const { colors, radius } = useTheme();
   const [text, setText] = useState("");
   const [file, setFile] = useState<PickedFile | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [sending, setSending] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const uploadRef = useRef<UploadHandle | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Entering edit mode loads the message text. Adjusting state during render (rather than
@@ -74,10 +71,9 @@ export function MessageComposer({
     if (replyId) inputRef.current?.focus();
   }, [replyId]);
 
-  // Cancel an in-flight upload and typing timer on unmount.
+  // Cancel the typing timer on unmount.
   useEffect(
     () => () => {
-      uploadRef.current?.cancel();
       if (typingTimer.current) clearTimeout(typingTimer.current);
     },
     []
@@ -144,39 +140,30 @@ export function MessageComposer({
       { text: "Cancel", style: "cancel" },
     ]);
 
-  const clearFile = () => {
-    uploadRef.current?.cancel();
-    uploadRef.current = null;
-    setFile(null);
-    setProgress(0);
-  };
-
   const trimmed = text.trim();
-  const canSubmit = canSend && !sending && (editing ? trimmed.length > 0 : trimmed.length > 0 || Boolean(file));
+  const canSubmit = canSend && !saving && (editing ? trimmed.length > 0 : trimmed.length > 0 || Boolean(file));
 
   const submit = async () => {
     if (!canSubmit) return;
-    setSending(true);
     setError(null);
+    if (typingTimer.current) clearTimeout(typingTimer.current);
     onTyping(false);
 
-    try {
-      let attachment: ChatAttachment | undefined;
-      if (file && !editing) {
-        setProgress(0);
-        uploadRef.current = uploadChatAttachment(groupId, file, setProgress);
-        attachment = await uploadRef.current.promise;
-      }
-      await onSubmit(trimmed, attachment);
+    if (!editing) {
+      onSend(trimmed, file);
       setText("");
       setFile(null);
-      setProgress(0);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await onSaveEdit(trimmed);
+      setText("");
     } catch (e) {
-      if ((e as Error).name === "AbortError") return;
-      setError(e instanceof Error ? e.message : "Could not send. Try again.");
+      setError(e instanceof Error ? e.message : "Could not save. Try again.");
     } finally {
-      uploadRef.current = null;
-      setSending(false);
+      setSaving(false);
     }
   };
 
@@ -262,15 +249,9 @@ export function MessageComposer({
             </Text>
             <Text variant="caption" muted>
               {file.size ? formatFileSize(file.size) : "Ready to send"}
-              {sending ? ` · Uploading ${progress}%` : ""}
             </Text>
-            {sending && (
-              <View style={{ height: 4, borderRadius: 2, backgroundColor: colors.border, marginTop: 5, overflow: "hidden" }}>
-                <View style={{ width: `${progress}%`, height: "100%", backgroundColor: colors.primary }} />
-              </View>
-            )}
           </View>
-          <Pressable onPress={clearFile} hitSlop={10} accessibilityLabel="Remove attachment">
+          <Pressable onPress={() => setFile(null)} hitSlop={10} accessibilityLabel="Remove attachment">
             <Ionicons name="close-circle" size={22} color={colors.mutedForeground} />
           </Pressable>
         </View>
@@ -286,7 +267,6 @@ export function MessageComposer({
         {!editing && (
           <Pressable
             onPress={openAttachMenu}
-            disabled={sending}
             accessibilityRole="button"
             accessibilityLabel="Attach a file"
             style={{ width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted }}
@@ -303,7 +283,7 @@ export function MessageComposer({
           placeholderTextColor={colors.mutedForeground}
           multiline
           maxLength={MAX_LENGTH}
-          editable={!sending}
+          editable={!saving}
           accessibilityLabel="Message"
           style={{
             flex: 1,
@@ -336,7 +316,7 @@ export function MessageComposer({
             backgroundColor: canSubmit ? colors.primary : colors.muted,
           }}
         >
-          {sending ? (
+          {saving ? (
             <ActivityIndicator color={colors.primaryForeground} />
           ) : (
             <Ionicons name={editing ? "checkmark" : "arrow-up"} size={22} color={canSubmit ? colors.primaryForeground : colors.mutedForeground} />

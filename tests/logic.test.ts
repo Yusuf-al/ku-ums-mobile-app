@@ -28,6 +28,8 @@ import { linkify, toSafeHref } from "../src/lib/chat/linkify";
 import { normalizePickedName, validateChatFile, extOf } from "../src/lib/chat/upload.rules";
 import { canSendMessage, sendBlockedReason } from "../src/lib/chat/permission";
 import { chatDayLabel, formatChatTime } from "../src/lib/chat/time";
+import { createOutboxItem, hasGap, mergeMessages, newMessageId, withOutbox } from "../src/lib/chat/outbox";
+import type { ChatMember, ChatMessage, MessagesPage } from "../src/types/chat";
 import { buildMarkPayload, checkBodyFor, countMarks, isActiveOffering, marksFromSession, taskState } from "../src/lib/teacher/attendance";
 import { validateAssessmentForm, valuesFromAssessment, EMPTY_ASSESSMENT_FORM, type AssessmentFormValues } from "../src/lib/teacher/assessmentForm";
 import type { AttendanceRoster, CheckMarkedResponse } from "../src/types/teacher";
@@ -180,6 +182,42 @@ assert.equal(canSendMessage("MODERATOR", "ADMIN_AND_MODERATOR_ONLY", false), tru
 assert.equal(canSendMessage("MEMBER", "ADMIN_ONLY", true), false);
 assert.equal(canSendMessage("ADMIN", "ADMIN_ONLY", false), true);
 assert.match(sendBlockedReason("MEMBER", "ADMIN_ONLY"), /Only teachers/);
+
+// --- chat: messages shown before the server has them, and catching up
+{
+  const me = { id: "me", user: { id: "u1", name: "Me" } } as ChatMember;
+  const msg = (id: string, minute: number, content = id) =>
+    ({ id, chatGroupId: "g", senderId: "x", content, type: "TEXT", createdAt: `2026-12-29T10:${String(minute).padStart(2, "0")}:00.000Z`, readReceipts: [] }) as unknown as ChatMessage;
+  const page = (messages: ChatMessage[], hasMore = false): MessagesPage => ({ messages, hasMore, nextCursor: null });
+  const ids = (list: ChatMessage[]) => list.map((m) => m.id).join();
+
+  assert.match(newMessageId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+  const text = createOutboxItem({ groupId: "g", sender: me, content: "hi", replyTo: msg("a", 1), file: null, id: "p" });
+  assert.equal(text.message.type, "TEXT");
+  assert.deepEqual(text.message.local, { status: "sending", progress: null });
+  assert.equal(text.message.replyTo?.content, "a");
+  const photo = createOutboxItem({ groupId: "g", sender: me, content: "", replyTo: null, file: { uri: "file:///x.heic", name: "x.heic", mimeType: "image/jpeg" } });
+  assert.equal(photo.message.type, "IMAGE");
+  assert.equal(photo.message.fileName, "x.jpg");
+  assert.equal(photo.message.local?.progress, 0);
+
+  const saved = [msg("a", 1), msg("b", 2)];
+  assert.equal(ids(withOutbox(saved, [text])), "a,b,p");
+  assert.equal(withOutbox([...saved, msg("p", 3)], [text]).length, 3); // saved already: shown once
+  assert.equal(withOutbox(saved, []), saved);
+
+  const pages = [page([msg("c", 3), msg("e", 5)]), page(saved)];
+  assert.equal(mergeMessages(pages, [msg("a", 1), msg("e", 5)]), pages); // nothing new: same array
+  assert.equal(ids(mergeMessages(pages, [msg("f", 6), msg("d", 4)])[0]!.messages), "c,d,e,f");
+  const edited = mergeMessages(pages, [msg("a", 1, "changed")]);
+  assert.equal(edited[1]!.messages[0]!.content, "changed");
+  assert.equal(edited[0], pages[0]);
+
+  assert.equal(hasGap(pages, page([msg("y", 8), msg("z", 9)], true)), true);
+  assert.equal(hasGap(pages, page([msg("e", 5), msg("z", 9)], true)), false);
+  assert.equal(hasGap([page([])], page([msg("z", 9)], true)), false);
+}
 
 // --- chat: time (Dhaka)
 assert.equal(formatChatTime("2025-12-15T06:30:00Z"), "12:30 PM");

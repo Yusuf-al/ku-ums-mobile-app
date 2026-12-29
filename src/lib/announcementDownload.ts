@@ -82,9 +82,23 @@ const share = async (file: File, attachment: AnnouncementAttachment) => {
   await Sharing.shareAsync(file.uri, { mimeType: attachment.fileMimeType, dialogTitle: attachment.fileName });
 };
 
-function copyInto(folder: Directory, cached: File, attachment: AnnouncementAttachment): void {
+/**
+ * createFile() already makes the (empty) file in the chosen folder, so copy() would refuse with
+ * "Destination already exists" and leave a 0 B file. The bytes are written into it instead.
+ */
+async function copyInto(folder: Directory, cached: File, attachment: AnnouncementAttachment): Promise<void> {
   const destination = folder.createFile(safeFileName(attachment.fileName), attachment.fileMimeType || null);
-  cached.copy(destination);
+  try {
+    destination.write(await cached.bytes());
+  } catch (error) {
+    // Do not leave an empty file behind
+    try {
+      destination.delete();
+    } catch {
+      // nothing more to do
+    }
+    throw error;
+  }
 }
 
 /**
@@ -106,13 +120,13 @@ export async function downloadAttachment(attachment: AnnouncementAttachment, opt
   }
 
   try {
-    copyInto(folder, cached, attachment);
+    await copyInto(folder, cached, attachment);
   } catch {
     // Access to the remembered folder was lost (for example it was deleted): choose again once.
     await forgetDownloadFolder();
     const again = await pickFolder();
     if (!again) return { kind: "cancelled" };
-    copyInto(again, cached, attachment);
+    await copyInto(again, cached, attachment);
     folder = again;
   }
 

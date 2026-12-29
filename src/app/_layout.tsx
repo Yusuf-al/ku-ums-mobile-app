@@ -23,7 +23,7 @@ import { AnimatedSplash, SPLASH_BACKGROUND } from "@/components/AnimatedSplash";
 void SplashScreen.preventAutoHideAsync();
 
 function RootNavigator({ onReady }: { onReady: () => void }) {
-  const { status } = useAuth();
+  const { status, role } = useAuth();
   // Bus staff sign in separately from students and teachers
   const { status: busStatus } = useBusStaff();
   const { colors, scheme } = useTheme();
@@ -40,7 +40,16 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
     <>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Protected guard={status === "signedIn"}>
+        {/*
+          The first screen of the group that opens decides where a fresh sign-in lands, so a teacher and
+          a student each get their own group. (Landing on the student tabs and redirecting a teacher
+          from there left a blank screen until the app was reloaded.)
+        */}
+        <Stack.Protected guard={status === "signedIn" && role === "TEACHER"}>
+          <Stack.Screen name="teacher" />
+        </Stack.Protected>
+
+        <Stack.Protected guard={status === "signedIn" && role === "STUDENT"}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="courses/index" />
           <Stack.Screen name="courses/[id]" />
@@ -49,7 +58,10 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
           <Stack.Screen name="upcoming-classes" />
           <Stack.Screen name="exam-routine" />
           <Stack.Screen name="term-registration" />
-          <Stack.Screen name="teacher" />
+        </Stack.Protected>
+
+        {/* Both roles */}
+        <Stack.Protected guard={status === "signedIn"}>
           <Stack.Screen name="notifications" />
           <Stack.Screen name="announcements/index" />
           <Stack.Screen name="announcements/[id]" />

@@ -102,7 +102,10 @@ export default function TeacherAssessmentScreen() {
             </Card>
           )}
 
-          <Button label="Edit assessment" icon="create-outline" onPress={() => router.push(`/teacher/edit-assessment/${assessment.id}` as never)} />
+          {!isResultPageType(assessment.type) && !isQuizType(assessment.type) && (
+            <Button label="Enter marks" icon="clipboard-outline" onPress={() => router.push(`/teacher/marks/${assessment.id}` as never)} />
+          )}
+          <Button label="Edit assessment" variant="secondary" icon="create-outline" onPress={() => router.push(`/teacher/edit-assessment/${assessment.id}` as never)} />
           <Button label="Delete assessment" icon="trash-outline" variant="destructive" onPress={confirmDelete} loading={remove.isPending} />
         </>
       )}

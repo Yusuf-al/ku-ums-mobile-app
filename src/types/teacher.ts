@@ -149,5 +149,23 @@ export interface TeacherAssessmentDetail {
     quiz?: { id: string } | null;
   };
   offeredCourse: { id: string; course: { title: string; courseCode: string; credit?: string | number } };
-  students: { studentId: string; name: string; uid: string; marksObtained: number | null; isFinalized: boolean }[];
+  students: AssessmentStudent[];
+}
+
+/** One row of GET /course-assessment/assessment/:id `students` (same as the web AssessmentStudent). */
+export interface AssessmentStudent {
+  studentId: string;
+  name: string;
+  uid: string;
+  isFinalized: boolean;
+  markId?: string | null;
+  marksObtained: number | string | null;
+  remarks?: string | null;
+}
+
+/** Body of PUT /course-assessment/assessment/:id/marks. Only edited students are sent; null clears a value. */
+export interface MarkInput {
+  studentId: string;
+  marksObtained: number | null;
+  remarks: string | null;
 }

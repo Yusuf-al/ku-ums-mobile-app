@@ -47,6 +47,8 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
           <Stack.Screen name="exam-routine" />
           <Stack.Screen name="term-registration" />
           <Stack.Screen name="teacher" />
+          <Stack.Screen name="announcements/index" />
+          <Stack.Screen name="announcements/[id]" />
           <Stack.Screen name="chat/index" />
           <Stack.Screen name="chat/[courseId]" />
         </Stack.Protected>

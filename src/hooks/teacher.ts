@@ -6,6 +6,7 @@ import {
   deleteAssessmentApi,
   getTeacherAssessmentApi,
   getTeacherAssessmentsApi,
+  saveAssessmentMarksApi,
   updateAssessmentApi,
   getAssignedCoursesApi,
   getAttendanceRosterApi,
@@ -15,7 +16,7 @@ import {
 } from "@/api/teacher.api";
 import { checkBodyFor } from "@/lib/teacher/attendance";
 import type { ClassScheduleItem } from "@/types/schedule";
-import type { CreateAssessmentPayload, MarkAttendancePayload, UpdateAssessmentPayload } from "@/types/teacher";
+import type { CreateAssessmentPayload, MarkAttendancePayload, MarkInput, UpdateAssessmentPayload } from "@/types/teacher";
 
 export const teacherKeys = {
   profile: ["teacher", "profile"] as const,
@@ -130,6 +131,18 @@ export function useUpdateAssessment() {
       updateAssessmentApi(v.assessmentId, v.payload),
     retry: false,
     onSuccess: refreshAssessments,
+  });
+}
+
+export function useSaveMarks(assessmentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (marks: MarkInput[]) => saveAssessmentMarksApi(assessmentId, marks),
+    retry: false,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: teacherKeys.assessment(assessmentId) });
+      void qc.invalidateQueries({ queryKey: teacherKeys.assessments });
+    },
   });
 }
 

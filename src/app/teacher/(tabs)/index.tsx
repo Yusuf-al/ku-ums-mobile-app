@@ -15,6 +15,8 @@ import { greetingFor, MONTHS_FULL, WEEKDAYS_FULL, weekdayIndex, zonedNow } from 
 import { classesOnDate } from "@/lib/schedule";
 import { activeSchedules, taskState } from "@/lib/teacher/attendance";
 import { BrandFooter } from "@/components/Brand";
+import { LatestAnnouncements } from "@/components/announcements/LatestAnnouncements";
+import { useLatestAnnouncements } from "@/hooks/announcements";
 
 const NO_INSTRUCTORS = new Map<string, string[]>();
 
@@ -48,7 +50,8 @@ export default function TeacherHomeScreen() {
   );
   const checks = useAttendanceChecks(todaySchedules, z.dateKey);
 
-  const { refreshing, onRefresh } = useRefresh(profile, schedule, assigned, { refetch: checks.refetch });
+  const announcements = useLatestAnnouncements(); // same query as the card, so pull-to-refresh reloads it
+  const { refreshing, onRefresh } = useRefresh(profile, schedule, assigned, { refetch: checks.refetch }, announcements);
 
   const classes = classesOnDate(schedules, z, z, NO_INSTRUCTORS);
   const enrolled = useMemo(() => new Map((assigned.data ?? []).map((c) => [c.id, c.enrolledStudentsCount])), [assigned.data]);
@@ -178,6 +181,7 @@ export default function TeacherHomeScreen() {
         )}
       </View>
 
+      <LatestAnnouncements />
       <BrandFooter portal="Teacher" />
     </Screen>
   );

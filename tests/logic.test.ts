@@ -1,4 +1,8 @@
 // Run with: npm test
+import { SCOPE_LABELS, blocksToText, decodeEntities, formatFileSize, getAudience, getAuthorLine, htmlToBlocks, webAnnouncementUrl } from "../src/lib/announcements";
+import {
+  ASSESSMENT_WEIGHT, buildMarksPayload, changedStudents, hasMarkErrors, isMarksEditable, isScaled, lockMessage, marksError, sanitizeMarksInput, scaledMarks, toRow, toRows,
+} from "../src/lib/teacher/marks";
 import "./setup";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -293,6 +297,95 @@ assert.equal(totalCredits(open, ["a", "b"]), 4.5);
 assert.deepEqual(buildNotices(offered).map((n) => n.key), ["planned", "in-progress", "ended"]);
 assert.deepEqual(missingForSubmit({ academicYear: "", hasTerm: false, regTerm: "", selectedCount: 0 }), ["academic year", "academic session", "registration term", "at least one course"]);
 
+// --- teacher marks entry (mirrors the web student-marks-table)
+{
+  assert.equal(ASSESSMENT_WEIGHT, 30);
+  assert.equal(isMarksEditable("IN_PROGRESS"), true);
+  assert.equal(isMarksEditable("in_progress"), true);
+  for (const status of ["PLANNED", "COMPLETED", "CANCELLED"]) {
+    assert.equal(isMarksEditable(status), false);
+    assert.ok(lockMessage(status).length > 10);
+  }
+  assert.equal(marksError("", 20), null);
+  assert.equal(marksError("20", 20), null);
+  assert.equal(marksError("0", 20), null);
+  assert.equal(marksError("20.5", 20), "Max 20");
+  assert.equal(marksError("-1", 20), "Invalid marks");
+  assert.equal(marksError(".", 20), "Invalid marks");
+  assert.equal(sanitizeMarksInput("12,5"), "12.5");
+  assert.equal(sanitizeMarksInput("1a2"), "12");
+  assert.equal(sanitizeMarksInput("3.456"), "3.45");
+  assert.equal(sanitizeMarksInput("-4"), "4");
+  assert.equal(scaledMarks("10", 20), "15.00");
+  assert.equal(scaledMarks("", 20), "-");
+  assert.equal(scaledMarks("25", 20), "-");
+  assert.equal(isScaled("CONTINUOUS_ASSESSMENT"), true);
+  assert.equal(isScaled("MIDTERM"), false);
+
+  const students = [
+    { studentId: "s1", name: "A", uid: "1", isFinalized: false, marksObtained: "18.00", remarks: null },
+    { studentId: "s2", name: "B", uid: "2", isFinalized: false, marksObtained: null, remarks: "absent" },
+    { studentId: "s3", name: "C", uid: "3", isFinalized: true, marksObtained: 10, remarks: null },
+  ];
+  assert.deepEqual(toRow(students[0]), { marks: "18", remarks: "" });
+  assert.deepEqual(toRow(students[1]), { marks: "", remarks: "absent" });
+  const rows = toRows(students);
+  assert.equal(changedStudents(students, rows, true).length, 0);
+
+  const edited = { ...rows, s1: { marks: "19", remarks: "" }, s2: { marks: "7.5", remarks: "  late  " }, s3: { marks: "1", remarks: "x" } };
+  const changed = changedStudents(students, edited, true);
+  assert.deepEqual(changed.map((s) => s.studentId), ["s1", "s2"]); // finalized rows are never sent
+  assert.deepEqual(buildMarksPayload(changed, edited), [
+    { studentId: "s1", marksObtained: 19, remarks: null },
+    { studentId: "s2", marksObtained: 7.5, remarks: "late" },
+  ]);
+  assert.equal(changedStudents(students, edited, false).length, 0); // locked assessment
+  const cleared = buildMarksPayload([students[0]], { ...rows, s1: { marks: "", remarks: "" } });
+  assert.deepEqual(cleared, [{ studentId: "s1", marksObtained: null, remarks: null }]);
+  assert.equal(hasMarkErrors(students, { ...rows, s1: { marks: "99", remarks: "" } }, 20), true);
+  assert.equal(hasMarkErrors(students, rows, 20), false);
+}
+
+// --- announcements (read-only, mirrors the web feed)
+{
+  assert.equal(getAudience({ scope: "UNIVERSITY", admissionSession: null, discipline: null, school: null }), "Whole university");
+  assert.equal(getAudience({ scope: "SCHOOL", admissionSession: null, discipline: null, school: { id: "1", name: "Life Science School" } }), "Life Science School");
+  assert.equal(getAudience({ scope: "DISCIPLINE", admissionSession: null, discipline: { id: "1", name: "CSE" }, school: null }), "CSE");
+  assert.equal(getAudience({ scope: "ADMISSION_SESSION", admissionSession: "2025-2026", discipline: null, school: null }), "Session 2025-2026 · All disciplines");
+  assert.equal(getAudience({ scope: "ADMISSION_SESSION", admissionSession: "2025-2026", discipline: { id: "1", name: "CSE" }, school: null }), "Session 2025-2026 · CSE");
+  assert.equal(SCOPE_LABELS.ADMISSION_SESSION, "Admission session");
+  assert.equal(getAuthorLine({ author: { name: "Dr. A", profileImage: null, postedAs: "SCHOOL_DEAN" } }), "Dr. A, School Dean");
+  assert.equal(webAnnouncementUrl("https://x.netlify.app/login", "STUDENT", "a b"), "https://x.netlify.app/student/dashboard/announcements?id=a%20b");
+  assert.equal(webAnnouncementUrl("https://x.netlify.app/login", "TEACHER", "1"), "https://x.netlify.app/teacher/dashboard/announcements?id=1");
+  assert.equal(webAnnouncementUrl("", "TEACHER", "1"), null);
+  assert.equal(formatFileSize(512), "512 B");
+  assert.equal(formatFileSize(2048), "2 KB");
+  assert.equal(formatFileSize(3 * 1024 * 1024), "3.0 MB");
+  assert.equal(decodeEntities("Tom &amp; Jerry &#39;s &nbsp;x &#x41;"), "Tom & Jerry 's  x A");
+
+  const blocks = htmlToBlocks(
+    '<h2>Notice</h2><p>Hello <strong>all</strong> <em>students</em> &amp; <a href="https://ku.ac.bd/x">link</a> <a href="javascript:alert(1)">bad</a></p>' +
+      '<ul><li>One</li><li>Two</li></ul><ol start="3"><li>Three</li></ol><p style="text-align:center;color:#ff0000">mid</p><hr><img src="https://x/y.png" alt="pic"><img src="http://x/y.png"><p></p>'
+  );
+  assert.deepEqual(blocks.map((b) => b.type), ["text", "text", "text", "text", "text", "text", "rule", "image"]);
+  const [heading, para, one, two, three, mid] = blocks;
+  assert.ok(heading.type === "text" && heading.heading === 2);
+  assert.ok(para.type === "text");
+  if (para.type === "text") {
+    assert.equal(para.runs.map((r) => r.text).join(""), "Hello all students & link bad");
+    assert.equal(para.runs.find((r) => r.text === "all")?.bold, true);
+    assert.equal(para.runs.find((r) => r.text === "students")?.italic, true);
+    assert.equal(para.runs.find((r) => r.text === "link")?.href, "https://ku.ac.bd/x");
+    assert.equal(para.runs.find((r) => r.text === "bad")?.href, undefined); // javascript: links are dropped
+  }
+  assert.ok(one.type === "text" && one.bullet === "•" && two.type === "text" && two.bullet === "•");
+  assert.ok(three.type === "text" && three.bullet === "3.");
+  assert.ok(mid.type === "text" && mid.align === "center" && mid.runs[0].color === "#ff0000");
+  assert.equal(blocks[7].type === "image" && blocks[7].src, "https://x/y.png"); // only https images
+  assert.equal(blocksToText(htmlToBlocks("<p>a</p><p>b<br>c</p>")), "a\nb\nc");
+  assert.deepEqual(htmlToBlocks(""), []);
+}
+
 // --- scope guards: no quiz screens or API calls, and every screen is limited to its role
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -306,14 +399,20 @@ sourceFiles(appRoot).forEach((file) => {
   // The app never calls a quiz endpoint (quizzes stay on the web).
   assert.ok(!/["'`]\/quiz(-attempt|-portal)?(\/|["'`?])/.test(text), `quiz endpoint or route in ${file}`);
   assert.ok(!/quiz-attempt|quizAttempt|attemptQuiz|startQuiz/i.test(text), `quiz attempt code in ${file}`);
+  // Announcements are read-only: only the feed and one announcement, never posting, approving or withdrawing.
+  assert.ok(!/\/announcement\/(approvals|approval-route|options|my|attachments)|\/announcement\/[^"'`]*\/(approve|reject|withdraw)/.test(text), `announcement write endpoint in ${file}`);
+  assert.ok(!/["'`]\/announcement["'`]/.test(text) || !/method:\s*"(POST|PATCH|PUT|DELETE)"/.test(text.split("/announcement")[1] ?? ""), `announcement write call in ${file}`);
 });
 const screensOutsideRoleFolders = sourceFiles(join(appRoot, "app")).filter(
-  (file) => !/[\\/](_layout|login|setup-required)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat)[\\/]/.test(file)
+  (file) => !/[\\/](_layout|login|setup-required)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat|announcements)[\\/]/.test(file)
 );
 assert.ok(screensOutsideRoleFolders.length >= 7);
 screensOutsideRoleFolders.forEach((file) =>
   assert.ok(readFileSync(file, "utf8").includes('<RequireRole role="STUDENT">'), `student-only screen without a role guard: ${file}`)
 );
+// Announcements are shared by both roles: the backend feed only returns what belongs to the signed-in user.
+assert.ok(sourceFiles(join(appRoot, "app", "announcements")).length === 2);
+assert.ok(readFileSync(join(appRoot, "api", "announcement.api.ts"), "utf8").includes('"/announcement/feed"'));
 assert.ok(readFileSync(join(appRoot, "app", "teacher", "_layout.tsx"), "utf8").includes('role !== "TEACHER"'));
 assert.ok(readFileSync(join(appRoot, "app", "(tabs)", "_layout.tsx"), "utf8").includes("TEACHER"));
 

@@ -26,6 +26,8 @@ import { buildMarkIndex, isActiveAssessment, sortUpcoming } from "@/lib/assessme
 import { cleanDisciplineName, formatPercent, toNumber } from "@/lib/format";
 import { courseAccents } from "@/theme/tokens";
 import { BrandFooter } from "@/components/Brand";
+import { LatestAnnouncements } from "@/components/announcements/LatestAnnouncements";
+import { useLatestAnnouncements } from "@/hooks/announcements";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -64,7 +66,8 @@ export default function HomeScreen() {
   const classAttendance = useClassAttendance();
   const exams = useExamRoutine();
   const chat = useChatOverview();
-  const { refreshing, onRefresh } = useRefresh(profile, courses, schedule, assessments, attendance, classAttendance.daily, exams);
+  const announcements = useLatestAnnouncements(); // same query as the card, so pull-to-refresh reloads it
+  const { refreshing, onRefresh } = useRefresh(profile, courses, schedule, assessments, attendance, classAttendance.daily, exams, announcements);
 
   const registered = useMemo(() => courses.data ?? [], [courses.data]);
   const instructors = useMemo(() => buildInstructorMap(registered), [registered]);
@@ -241,6 +244,7 @@ export default function HomeScreen() {
         )}
       </View>
 
+      <LatestAnnouncements />
       <BrandFooter portal="Student" />
     </Screen>
   );

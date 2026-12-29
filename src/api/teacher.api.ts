@@ -12,6 +12,7 @@ import type {
   TeacherAssessmentDetail,
   UpdateAssessmentPayload,
   MarkAttendancePayload,
+  MarkInput,
   MarkAttendanceResult,
   TeacherProfile,
 } from "@/types/teacher";
@@ -54,3 +55,7 @@ export const updateAssessmentApi = (assessmentId: string, payload: UpdateAssessm
 /** Also deletes the marks entered for it. */
 export const deleteAssessmentApi = (assessmentId: string) =>
   requestData<unknown>(`/course-assessment/assessment/${assessmentId}`, { method: "DELETE" });
+
+/** Same call as the web marks table: PUT, only the edited students. */
+export const saveAssessmentMarksApi = (assessmentId: string, marks: MarkInput[]) =>
+  requestData<unknown>(`/course-assessment/assessment/${assessmentId}/marks`, { method: "PUT", body: { marks } });

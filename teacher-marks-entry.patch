@@ -1,0 +1,582 @@
+diff --git a/src/api/teacher.api.ts b/src/api/teacher.api.ts
+index 5210f95..7175b08 100644
+--- a/src/api/teacher.api.ts
++++ b/src/api/teacher.api.ts
+@@ -12,6 +12,7 @@ import type {
+   TeacherAssessmentDetail,
+   UpdateAssessmentPayload,
+   MarkAttendancePayload,
++  MarkInput,
+   MarkAttendanceResult,
+   TeacherProfile,
+ } from "@/types/teacher";
+@@ -54,3 +55,7 @@ export const updateAssessmentApi = (assessmentId: string, payload: UpdateAssessm
+ /** Also deletes the marks entered for it. */
+ export const deleteAssessmentApi = (assessmentId: string) =>
+   requestData<unknown>(`/course-assessment/assessment/${assessmentId}`, { method: "DELETE" });
++
++/** Same call as the web marks table: PUT, only the edited students. */
++export const saveAssessmentMarksApi = (assessmentId: string, marks: MarkInput[]) =>
++  requestData<unknown>(`/course-assessment/assessment/${assessmentId}/marks`, { method: "PUT", body: { marks } });
+diff --git a/src/app/teacher/assessment/[id].tsx b/src/app/teacher/assessment/[id].tsx
+index d35505e..3da4215 100644
+--- a/src/app/teacher/assessment/[id].tsx
++++ b/src/app/teacher/assessment/[id].tsx
+@@ -102,7 +102,10 @@ export default function TeacherAssessmentScreen() {
+             </Card>
+           )}
+ 
+-          <Button label="Edit assessment" icon="create-outline" onPress={() => router.push(`/teacher/edit-assessment/${assessment.id}` as never)} />
++          {!isResultPageType(assessment.type) && !isQuizType(assessment.type) && (
++            <Button label="Enter marks" icon="clipboard-outline" onPress={() => router.push(`/teacher/marks/${assessment.id}` as never)} />
++          )}
++          <Button label="Edit assessment" variant="secondary" icon="create-outline" onPress={() => router.push(`/teacher/edit-assessment/${assessment.id}` as never)} />
+           <Button label="Delete assessment" icon="trash-outline" variant="destructive" onPress={confirmDelete} loading={remove.isPending} />
+         </>
+       )}
+diff --git a/src/app/teacher/marks/[id].tsx b/src/app/teacher/marks/[id].tsx
+new file mode 100644
+index 0000000..9a2a683
+--- /dev/null
++++ b/src/app/teacher/marks/[id].tsx
+@@ -0,0 +1,297 @@
++import { useMemo, useState } from "react";
++import { Alert, FlatList, KeyboardAvoidingView, Platform, TextInput, View } from "react-native";
++import { SafeAreaView } from "react-native-safe-area-context";
++import { router, useLocalSearchParams } from "expo-router";
++import { Ionicons } from "@expo/vector-icons";
++import { Badge, Button, Card, EmptyState, ErrorState, ScreenHeader, SkeletonList, Text } from "@/components/ui";
++import { useSaveMarks, useTeacherAssessment } from "@/hooks/teacher";
++import { useTheme } from "@/theme/ThemeProvider";
++import { fonts } from "@/theme/tokens";
++import { formatNumber } from "@/lib/format";
++import { ApiError } from "@/lib/http";
++import { getSectionLabel, isQuizType, isResultPageType } from "@/lib/assessmentRules";
++import {
++  REMARKS_MAX_LENGTH,
++  buildMarksPayload,
++  canEditStudent,
++  changedStudents,
++  hasMarkErrors,
++  isMarksEditable,
++  isScaled,
++  lockMessage,
++  marksError,
++  marksSavedCount,
++  sanitizeMarksInput,
++  scaledMarks,
++  toRow,
++  toRows,
++  type MarkRow,
++  type MarkRows,
++} from "@/lib/teacher/marks";
++import type { AssessmentStudent } from "@/types/teacher";
++
++function Notice({ icon, text, tone }: { icon: React.ComponentProps<typeof Ionicons>["name"]; text: string; tone: "warning" | "info" }) {
++  const { colors } = useTheme();
++  const palette = tone === "warning" ? colors.status.warning : colors.status.info;
++  return (
++    <View style={{ flexDirection: "row", gap: 8, padding: 12, borderRadius: 14, backgroundColor: palette.bg }}>
++      <Ionicons name={icon} size={18} color={palette.fg} />
++      <Text color={palette.fg} style={{ flex: 1 }}>
++        {text}
++      </Text>
++    </View>
++  );
++}
++
++interface StudentRowProps {
++  index: number;
++  student: AssessmentStudent;
++  row: MarkRow;
++  maxMarks: number;
++  scaled: boolean;
++  editable: boolean;
++  onChange: (studentId: string, patch: Partial<MarkRow>) => void;
++}
++
++function StudentMarkRow({ index, student, row, maxMarks, scaled, editable, onChange }: StudentRowProps) {
++  const { colors, radius } = useTheme();
++  const canEdit = canEditStudent(editable, student);
++  const error = marksError(row.marks, maxMarks);
++  const saved = student.marksObtained !== null && student.marksObtained !== undefined;
++
++  const inputStyle = {
++    fontFamily: fonts.body,
++    fontSize: 15,
++    color: colors.foreground,
++    backgroundColor: canEdit ? colors.card : colors.muted,
++    borderWidth: 1,
++    borderColor: error ? colors.destructive : colors.input,
++    borderRadius: radius.lg,
++    paddingHorizontal: 12,
++    height: 46,
++  } as const;
++
++  return (
++    <Card style={{ gap: 10 }}>
++      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
++        <Text variant="caption" muted style={{ width: 24 }}>
++          {index + 1}
++        </Text>
++        <View style={{ flex: 1 }}>
++          <Text variant="bodyStrong" numberOfLines={1}>
++            {student.name}
++          </Text>
++          <Text variant="caption" muted>
++            {student.uid}
++          </Text>
++        </View>
++        {student.isFinalized ? (
++          <Badge label="Finalized" tone="neutral" />
++        ) : saved ? (
++          <Badge label="Saved" tone="success" />
++        ) : (
++          <Badge label="Pending" tone="warning" />
++        )}
++      </View>
++
++      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
++        <TextInput
++          accessibilityLabel={`Marks for ${student.name}`}
++          editable={canEdit}
++          value={row.marks}
++          onChangeText={(text) => onChange(student.studentId, { marks: sanitizeMarksInput(text) })}
++          keyboardType="decimal-pad"
++          placeholder="-"
++          placeholderTextColor={colors.mutedForeground}
++          selectTextOnFocus
++          style={[inputStyle, { width: 96, textAlign: "center" }]}
++        />
++        <Text muted>/ {formatNumber(maxMarks)}</Text>
++        {scaled && (
++          <View style={{ marginLeft: "auto", alignItems: "flex-end" }}>
++            <Text variant="caption" muted>
++              Scaled /30
++            </Text>
++            <Text variant="bodyStrong">{scaledMarks(row.marks, maxMarks)}</Text>
++          </View>
++        )}
++      </View>
++      {!!error && (
++        <Text variant="caption" color={colors.destructive}>
++          {error}
++        </Text>
++      )}
++
++      <TextInput
++        accessibilityLabel={`Remarks for ${student.name}`}
++        editable={canEdit}
++        value={row.remarks}
++        onChangeText={(text) => onChange(student.studentId, { remarks: text })}
++        placeholder="Optional remarks"
++        placeholderTextColor={colors.mutedForeground}
++        maxLength={REMARKS_MAX_LENGTH}
++        style={inputStyle}
++      />
++    </Card>
++  );
++}
++
++export default function TeacherMarksScreen() {
++  const { id } = useLocalSearchParams<{ id: string }>();
++  const { colors } = useTheme();
++  const detail = useTeacherAssessment(id);
++  const save = useSaveMarks(id);
++  // Only what the teacher typed; everything else comes from the server, so a refetch after saving starts clean.
++  const [edits, setEdits] = useState<MarkRows>({});
++
++  const data = detail.data;
++  const assessment = data?.assessment;
++  const students = useMemo(() => data?.students ?? [], [data]);
++  const maxMarks = Number(assessment?.maxMarks ?? 0);
++  const editable = isMarksEditable(assessment?.status);
++
++  const rows = useMemo<MarkRows>(() => ({ ...toRows(students), ...edits }), [students, edits]);
++
++  const changed = useMemo(() => changedStudents(students, rows, editable), [students, rows, editable]);
++  const hasErrors = hasMarkErrors(students, rows, maxMarks);
++  const blocked = !!assessment && (isResultPageType(assessment.type) || isQuizType(assessment.type));
++
++  const onChange = (studentId: string, patch: Partial<MarkRow>) =>
++    setEdits((current) => ({ ...current, [studentId]: { ...(current[studentId] ?? rows[studentId] ?? { marks: "", remarks: "" }), ...patch } }));
++
++  const submit = () => {
++    if (!assessment || changed.length === 0 || hasErrors) return;
++    Alert.alert(
++      "Confirm marks submission",
++      `You are about to save marks for ${changed.length} student${changed.length === 1 ? "" : "s"} in "${assessment.name}". Please check the values before confirming.`,
++      [
++        { text: "Cancel", style: "cancel" },
++        {
++          text: "Confirm & save marks",
++          onPress: () =>
++            save.mutate(buildMarksPayload(changed, rows), {
++              onSuccess: () => {
++                setEdits({});
++                Alert.alert("Saved", "Marks saved successfully.");
++              },
++              onError: (error) =>
++                Alert.alert("Couldn't save marks", error instanceof ApiError || error instanceof Error ? error.message : "Failed to save marks."),
++            }),
++        },
++      ]
++    );
++  };
++
++  const goBack = () => (router.canGoBack() ? router.back() : router.replace("/teacher"));
++  const confirmBack = () => {
++    if (changed.length === 0) return goBack();
++    Alert.alert("Discard changes?", `${changed.length} edited row${changed.length === 1 ? " is" : "s are"} not saved yet.`, [
++      { text: "Keep editing", style: "cancel" },
++      { text: "Discard", style: "destructive", onPress: goBack },
++    ]);
++  };
++
++  const header = (
++    <ScreenHeader
++      back
++      title="Enter marks"
++      subtitle={data ? `${data.offeredCourse.course.courseCode} · ${assessment?.name}` : undefined}
++    />
++  );
++
++  return (
++    <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1, backgroundColor: colors.background }}>
++      {header}
++      {detail.isPending ? (
++        <View style={{ padding: 16 }}>
++          <SkeletonList count={3} lines={3} />
++        </View>
++      ) : detail.isError ? (
++        <View style={{ padding: 16 }}>
++          <ErrorState title="Couldn't load this assessment" onRetry={() => void detail.refetch()} />
++        </View>
++      ) : !assessment ? (
++        <View style={{ padding: 16 }}>
++          <EmptyState icon="clipboard-outline" title="Assessment not found" actionLabel="Go back" onAction={goBack} />
++        </View>
++      ) : blocked ? (
++        <View style={{ padding: 16 }}>
++          <Notice
++            icon="information-circle-outline"
++            tone="info"
++            text={
++              isResultPageType(assessment.type)
++                ? "Attendance and final exam marks are entered on the web Create Result page."
++                : "Quiz questions and marks are managed on the web portal."
++            }
++          />
++        </View>
++      ) : (
++        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
++          <FlatList
++            data={students}
++            keyExtractor={(s) => s.studentId}
++            keyboardShouldPersistTaps="handled"
++            showsVerticalScrollIndicator={false}
++            contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 12 }}
++            ListHeaderComponent={
++              <View style={{ gap: 12, marginBottom: 4 }}>
++                <Card style={{ gap: 6 }}>
++                  <Text variant="heading">{assessment.name}</Text>
++                  <Text muted>
++                    {students.length} student{students.length === 1 ? "" : "s"} · out of {formatNumber(maxMarks)}
++                    {isScaled(assessment.type) ? ` · scaled to 30, best of the section counts` : ""}
++                  </Text>
++                  <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
++                    <Badge label={getSectionLabel(assessment.type, assessment.section)} tone="neutral" />
++                    <Badge label={`${marksSavedCount(students)} of ${students.length} saved`} tone="info" />
++                  </View>
++                </Card>
++                {!editable && <Notice icon="lock-closed-outline" tone="warning" text={lockMessage(assessment.status)} />}
++              </View>
++            }
++            ListEmptyComponent={
++              <EmptyState
++                icon="people-outline"
++                title="No students enrolled"
++                description="Students will appear here once they register for this course."
++              />
++            }
++            renderItem={({ item, index }) => (
++              <StudentMarkRow
++                index={index}
++                student={item}
++                row={rows[item.studentId] ?? toRow(item)}
++                maxMarks={maxMarks}
++                scaled={isScaled(assessment.type)}
++                editable={editable}
++                onChange={onChange}
++              />
++            )}
++          />
++          <View style={{ padding: 16, paddingTop: 8, gap: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}>
++            {hasErrors && (
++              <Text variant="caption" color={colors.destructive}>
++                Fix the highlighted marks before saving.
++              </Text>
++            )}
++            <View style={{ flexDirection: "row", gap: 10 }}>
++              <View style={{ flex: 1 }}>
++                <Button label="Close" variant="secondary" onPress={confirmBack} />
++              </View>
++              <View style={{ flex: 2 }}>
++                <Button
++                  label={`Save marks${changed.length > 0 ? ` (${changed.length})` : ""}`}
++                  icon="save-outline"
++                  onPress={submit}
++                  loading={save.isPending}
++                  disabled={!editable || changed.length === 0 || hasErrors || save.isPending}
++                />
++              </View>
++            </View>
++          </View>
++        </KeyboardAvoidingView>
++      )}
++    </SafeAreaView>
++  );
++}
+diff --git a/src/hooks/teacher.ts b/src/hooks/teacher.ts
+index 2e9eb3b..925ea80 100644
+--- a/src/hooks/teacher.ts
++++ b/src/hooks/teacher.ts
+@@ -6,6 +6,7 @@ import {
+   deleteAssessmentApi,
+   getTeacherAssessmentApi,
+   getTeacherAssessmentsApi,
++  saveAssessmentMarksApi,
+   updateAssessmentApi,
+   getAssignedCoursesApi,
+   getAttendanceRosterApi,
+@@ -15,7 +16,7 @@ import {
+ } from "@/api/teacher.api";
+ import { checkBodyFor } from "@/lib/teacher/attendance";
+ import type { ClassScheduleItem } from "@/types/schedule";
+-import type { CreateAssessmentPayload, MarkAttendancePayload, UpdateAssessmentPayload } from "@/types/teacher";
++import type { CreateAssessmentPayload, MarkAttendancePayload, MarkInput, UpdateAssessmentPayload } from "@/types/teacher";
+ 
+ export const teacherKeys = {
+   profile: ["teacher", "profile"] as const,
+@@ -133,6 +134,18 @@ export function useUpdateAssessment() {
+   });
+ }
+ 
++export function useSaveMarks(assessmentId: string) {
++  const qc = useQueryClient();
++  return useMutation({
++    mutationFn: (marks: MarkInput[]) => saveAssessmentMarksApi(assessmentId, marks),
++    retry: false,
++    onSuccess: () => {
++      void qc.invalidateQueries({ queryKey: teacherKeys.assessment(assessmentId) });
++      void qc.invalidateQueries({ queryKey: teacherKeys.assessments });
++    },
++  });
++}
++
+ export function useDeleteAssessment() {
+   const refreshAssessments = useRefreshAssessments();
+   return useMutation({
+diff --git a/src/lib/teacher/marks.ts b/src/lib/teacher/marks.ts
+new file mode 100644
+index 0000000..8d89f97
+--- /dev/null
++++ b/src/lib/teacher/marks.ts
+@@ -0,0 +1,100 @@
++import { isSectionExempt } from "@/lib/assessmentRules";
++import type { AssessmentStudent, MarkInput } from "@/types/teacher";
++
++/**
++ * Marks entry, as in the web teacher portal (student-marks-table.tsx):
++ * editable only while the assessment is IN_PROGRESS and the student's result
++ * is not finalized, empty = no mark, 0..max, only edited rows are sent.
++ */
++
++/** Share of the final result that all assessments together make up (web WEIGHTS.ASSESSMENT). */
++export const ASSESSMENT_WEIGHT = 30;
++export const REMARKS_MAX_LENGTH = 500;
++
++export const LOCK_MESSAGES: Record<string, string> = {
++  PLANNED: "This assessment is still planned. Marks can only be entered once its status is In Progress.",
++  COMPLETED: "This assessment is completed. Marks and remarks can no longer be changed.",
++  CANCELLED: "This assessment is cancelled. Marks and remarks cannot be changed.",
++};
++
++export interface MarkRow {
++  marks: string;
++  remarks: string;
++}
++
++export type MarkRows = Record<string, MarkRow>;
++
++export const isMarksEditable = (status: string | null | undefined) => status?.toUpperCase() === "IN_PROGRESS";
++
++export const lockMessage = (status: string | null | undefined) =>
++  LOCK_MESSAGES[(status ?? "").toUpperCase()] ?? "Marks can only be entered while the assessment is In Progress.";
++
++/** Whether marks are scaled into the 30-mark assessment share (everything except attendance, midterm, final exam). */
++export const isScaled = (type: string | null | undefined) => !isSectionExempt(type);
++
++/** Server values -> input values */
++export function toRow(student: Pick<AssessmentStudent, "marksObtained" | "remarks">): MarkRow {
++  const raw = student.marksObtained;
++  const parsed = raw === null || raw === undefined || raw === "" ? null : Number(raw);
++  return {
++    marks: parsed === null || !Number.isFinite(parsed) ? "" : String(parsed),
++    remarks: student.remarks ?? "",
++  };
++}
++
++export const toRows = (students: AssessmentStudent[]): MarkRows =>
++  Object.fromEntries(students.map((s) => [s.studentId, toRow(s)]));
++
++/** Accept "12", "12.5" and "12,5" (some keyboards); keeps at most two decimals like the stored marks. */
++export function sanitizeMarksInput(text: string): string {
++  const cleaned = text.replace(",", ".").replace(/[^0-9.]/g, "");
++  const [whole, ...rest] = cleaned.split(".");
++  if (rest.length === 0) return whole;
++  return `${whole}.${rest.join("").slice(0, 2)}`;
++}
++
++/** Error message for a marks input; empty is allowed (no mark). */
++export function marksError(value: string, maxMarks: number): string | null {
++  if (value === "") return null;
++  const number = Number(value);
++  if (!Number.isFinite(number) || number < 0) return "Invalid marks";
++  if (number > maxMarks) return `Max ${maxMarks}`;
++  return null;
++}
++
++/** Scaled share out of 30, "-" when there is nothing valid to show. */
++export function scaledMarks(value: string, maxMarks: number): string {
++  if (value === "" || marksError(value, maxMarks) || maxMarks <= 0) return "-";
++  return ((Number(value) * ASSESSMENT_WEIGHT) / maxMarks).toFixed(2);
++}
++
++export const canEditStudent = (editable: boolean, student: Pick<AssessmentStudent, "isFinalized">) =>
++  editable && !student.isFinalized;
++
++/** Students whose marks or remarks differ from the saved values. */
++export function changedStudents(students: AssessmentStudent[], rows: MarkRows, editable: boolean): AssessmentStudent[] {
++  return students.filter((student) => {
++    if (!canEditStudent(editable, student)) return false;
++    const initial = toRow(student);
++    const current = rows[student.studentId] ?? initial;
++    return current.marks !== initial.marks || current.remarks !== initial.remarks;
++  });
++}
++
++export const hasMarkErrors = (students: AssessmentStudent[], rows: MarkRows, maxMarks: number) =>
++  students.some((s) => marksError(rows[s.studentId]?.marks ?? "", maxMarks) !== null);
++
++/** PUT body: edited students only; "" clears a mark, an empty remark clears the remark. */
++export function buildMarksPayload(changed: AssessmentStudent[], rows: MarkRows): MarkInput[] {
++  return changed.map((student) => {
++    const row = rows[student.studentId] ?? toRow(student);
++    return {
++      studentId: student.studentId,
++      marksObtained: row.marks === "" ? null : Number(row.marks),
++      remarks: row.remarks.trim() || null,
++    };
++  });
++}
++
++export const marksSavedCount = (students: AssessmentStudent[]) =>
++  students.filter((s) => s.marksObtained !== null && s.marksObtained !== undefined).length;
+diff --git a/src/types/teacher.ts b/src/types/teacher.ts
+index b290974..72a86d8 100644
+--- a/src/types/teacher.ts
++++ b/src/types/teacher.ts
+@@ -149,5 +149,23 @@ export interface TeacherAssessmentDetail {
+     quiz?: { id: string } | null;
+   };
+   offeredCourse: { id: string; course: { title: string; courseCode: string; credit?: string | number } };
+-  students: { studentId: string; name: string; uid: string; marksObtained: number | null; isFinalized: boolean }[];
++  students: AssessmentStudent[];
++}
++
++/** One row of GET /course-assessment/assessment/:id `students` (same as the web AssessmentStudent). */
++export interface AssessmentStudent {
++  studentId: string;
++  name: string;
++  uid: string;
++  isFinalized: boolean;
++  markId?: string | null;
++  marksObtained: number | string | null;
++  remarks?: string | null;
++}
++
++/** Body of PUT /course-assessment/assessment/:id/marks. Only edited students are sent; null clears a value. */
++export interface MarkInput {
++  studentId: string;
++  marksObtained: number | null;
++  remarks: string | null;
+ }
+diff --git a/tests/logic.test.ts b/tests/logic.test.ts
+index 6a4c30b..7ef6fa2 100644
+--- a/tests/logic.test.ts
++++ b/tests/logic.test.ts
+@@ -1,4 +1,7 @@
+ // Run with: npm test
++import {
++  ASSESSMENT_WEIGHT, buildMarksPayload, changedStudents, hasMarkErrors, isMarksEditable, isScaled, lockMessage, marksError, sanitizeMarksInput, scaledMarks, toRow, toRows,
++} from "../src/lib/teacher/marks";
+ import "./setup";
+ import { readdirSync, readFileSync } from "node:fs";
+ import { join } from "node:path";
+@@ -293,6 +296,55 @@ assert.equal(totalCredits(open, ["a", "b"]), 4.5);
+ assert.deepEqual(buildNotices(offered).map((n) => n.key), ["planned", "in-progress", "ended"]);
+ assert.deepEqual(missingForSubmit({ academicYear: "", hasTerm: false, regTerm: "", selectedCount: 0 }), ["academic year", "academic session", "registration term", "at least one course"]);
+ 
++// --- teacher marks entry (mirrors the web student-marks-table)
++{
++  assert.equal(ASSESSMENT_WEIGHT, 30);
++  assert.equal(isMarksEditable("IN_PROGRESS"), true);
++  assert.equal(isMarksEditable("in_progress"), true);
++  for (const status of ["PLANNED", "COMPLETED", "CANCELLED"]) {
++    assert.equal(isMarksEditable(status), false);
++    assert.ok(lockMessage(status).length > 10);
++  }
++  assert.equal(marksError("", 20), null);
++  assert.equal(marksError("20", 20), null);
++  assert.equal(marksError("0", 20), null);
++  assert.equal(marksError("20.5", 20), "Max 20");
++  assert.equal(marksError("-1", 20), "Invalid marks");
++  assert.equal(marksError(".", 20), "Invalid marks");
++  assert.equal(sanitizeMarksInput("12,5"), "12.5");
++  assert.equal(sanitizeMarksInput("1a2"), "12");
++  assert.equal(sanitizeMarksInput("3.456"), "3.45");
++  assert.equal(sanitizeMarksInput("-4"), "4");
++  assert.equal(scaledMarks("10", 20), "15.00");
++  assert.equal(scaledMarks("", 20), "-");
++  assert.equal(scaledMarks("25", 20), "-");
++  assert.equal(isScaled("CONTINUOUS_ASSESSMENT"), true);
++  assert.equal(isScaled("MIDTERM"), false);
++
++  const students = [
++    { studentId: "s1", name: "A", uid: "1", isFinalized: false, marksObtained: "18.00", remarks: null },
++    { studentId: "s2", name: "B", uid: "2", isFinalized: false, marksObtained: null, remarks: "absent" },
++    { studentId: "s3", name: "C", uid: "3", isFinalized: true, marksObtained: 10, remarks: null },
++  ];
++  assert.deepEqual(toRow(students[0]), { marks: "18", remarks: "" });
++  assert.deepEqual(toRow(students[1]), { marks: "", remarks: "absent" });
++  const rows = toRows(students);
++  assert.equal(changedStudents(students, rows, true).length, 0);
++
++  const edited = { ...rows, s1: { marks: "19", remarks: "" }, s2: { marks: "7.5", remarks: "  late  " }, s3: { marks: "1", remarks: "x" } };
++  const changed = changedStudents(students, edited, true);
++  assert.deepEqual(changed.map((s) => s.studentId), ["s1", "s2"]); // finalized rows are never sent
++  assert.deepEqual(buildMarksPayload(changed, edited), [
++    { studentId: "s1", marksObtained: 19, remarks: null },
++    { studentId: "s2", marksObtained: 7.5, remarks: "late" },
++  ]);
++  assert.equal(changedStudents(students, edited, false).length, 0); // locked assessment
++  const cleared = buildMarksPayload([students[0]], { ...rows, s1: { marks: "", remarks: "" } });
++  assert.deepEqual(cleared, [{ studentId: "s1", marksObtained: null, remarks: null }]);
++  assert.equal(hasMarkErrors(students, { ...rows, s1: { marks: "99", remarks: "" } }, 20), true);
++  assert.equal(hasMarkErrors(students, rows, 20), false);
++}
++
+ // --- scope guards: no quiz screens or API calls, and every screen is limited to its role
+ const sourceFiles = (dir: string): string[] =>
+   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

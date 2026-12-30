@@ -29,6 +29,23 @@ export function getClosedReason(term: RegistrationTerm | undefined, today: strin
   return null;
 }
 
+/** "1st Year · 2nd Term" -> its courses, in study order. Cancelled courses are left out. */
+export function groupOfferedCourses(courses: OfferedCourse[]): [string, OfferedCourse[]][] {
+  const position = (list: readonly string[], value?: string) => (list.indexOf(value ?? "") + list.length + 1) % (list.length + 1);
+  const order = (course: OfferedCourse) =>
+    position(ACADEMIC_YEARS, course.academicYear) * 10 + position(REGISTRATION_TERMS, course.academicTerm);
+
+  const groups = new Map<string, OfferedCourse[]>();
+  courses
+    .filter((course) => course.status !== "CANCELLED")
+    .sort((a, b) => order(a) - order(b) || a.course.courseCode.localeCompare(b.course.courseCode))
+    .forEach((course) => {
+      const label = [course.academicYear, course.academicTerm].filter(Boolean).join(" · ") || "Other courses";
+      groups.set(label, [...(groups.get(label) ?? []), course]);
+    });
+  return [...groups];
+}
+
 /** A course with no status is treated as open, like the web. */
 export const isOpenForRegistration = (course: OfferedCourse) => !course.status || course.status === "OPEN";
 

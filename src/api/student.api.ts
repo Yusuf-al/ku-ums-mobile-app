@@ -33,8 +33,9 @@ export const getAverageAttendanceApi = ({ signal }: Opts = {}) =>
 
 export interface OfferedCoursesQuery {
   disciplineId: string;
-  academicTerm: string;
-  academicYear: string;
+  /** Without these two: every year and term of the discipline. */
+  academicTerm?: string;
+  academicYear?: string;
   /** Term registration also filters by the current term and asks for the whole list (the API returns 10 by default). */
   termId?: string;
   limit?: number;

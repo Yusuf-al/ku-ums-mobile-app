@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
+import { View } from "react-native";
 import { router } from "expo-router";
 import { CourseCard } from "@/components/courses/CourseCard";
-import { EmptyState, ErrorState, Screen, ScreenHeader, Segmented, SkeletonList, Text } from "@/components/ui";
-import { useOfferedCourses, useRegisteredCourses, useStudentProfile } from "@/hooks/queries";
+import { Button, EmptyState, ErrorState, Screen, ScreenHeader, Segmented, SkeletonList, Text } from "@/components/ui";
+import { useOfferedCourses, useRegisteredCourses, useStudentProfile, useTerms } from "@/hooks/queries";
 import { useRefresh } from "@/hooks/useRefresh";
 import { formatNumber, toNumber } from "@/lib/format";
+import { findCurrentTerm, groupOfferedCourses } from "@/lib/termRegistration";
 import { useAuth } from "@/context/AuthContext";
 import { RequireRole } from "@/components/RequireRole";
 
@@ -16,26 +18,32 @@ function CoursesScreen() {
 
   const registered = useRegisteredCourses();
   const profile = useStudentProfile();
+  const terms = useTerms();
 
   const first = registered.data?.[0];
   const academicTerm = first?.academicTerm;
   const academicYear = first?.academicYear;
   const disciplineId = profile.data?.disciplineId ?? profile.data?.discipline?.id ?? user?.disciplineId;
 
-  // Same filters the web term-registration page sends. Disabled until all three are known.
+  // The current term. Registered: the student's own year and term. Not registered yet: all of the discipline.
+  const termId = useMemo(() => findCurrentTerm(terms.data ?? [])?.id, [terms.data]);
   const offeredQuery = useMemo(
-    () =>
-      disciplineId && academicTerm && academicYear ? { disciplineId, academicTerm, academicYear } : null,
-    [disciplineId, academicTerm, academicYear]
+    () => (registered.isSuccess && disciplineId && termId ? { disciplineId, termId, academicTerm, academicYear, limit: 100 } : null),
+    [registered.isSuccess, disciplineId, termId, academicTerm, academicYear]
   );
   const offered = useOfferedCourses(offeredQuery);
-  const { refreshing, onRefresh } = useRefresh(registered, offered);
+  const { refreshing, onRefresh } = useRefresh(registered, profile, terms, {
+    refetch: async () => offeredQuery && offered.refetch(),
+  });
 
   const registeredIds = useMemo(() => new Set((registered.data ?? []).map((c) => c.course.id)), [registered.data]);
   const notRegistered = useMemo(
     () => (offered.data ?? []).filter((c) => !registeredIds.has(c.course.id)),
     [offered.data, registeredIds]
   );
+
+  const offeredGroups = useMemo(() => groupOfferedCourses(notRegistered), [notRegistered]);
+  const failed = [registered, profile, terms].find((query) => query.isError);
 
   const totalCredits = (registered.data ?? []).reduce((sum, c) => sum + toNumber(c.course.credit), 0);
 
@@ -82,31 +90,40 @@ function CoursesScreen() {
           </>
         )
       ) : !offeredQuery ? (
-        registered.isPending || profile.isPending ? (
+        failed ? (
+          <ErrorState title="Couldn't load offered courses" onRetry={onRefresh} />
+        ) : registered.isPending || profile.isPending || terms.isPending ? (
           <SkeletonList count={3} />
         ) : (
-          <EmptyState icon="school-outline" title="Offered courses unavailable" description="Offered courses show up once you are registered for a term." />
+          <EmptyState icon="school-outline" title="No current term" description="Offered courses show up when your university starts a new term." />
         )
       ) : offered.isPending ? (
         <SkeletonList count={4} />
       ) : offered.isError ? (
         <ErrorState title="Couldn't load offered courses" message={offered.error.message} onRetry={() => void offered.refetch()} />
-      ) : notRegistered.length === 0 ? (
-        <EmptyState icon="checkmark-done-outline" title="Nothing else on offer" description="You are registered for every course offered to your discipline this term." />
+      ) : offeredGroups.length === 0 ? (
+        first ? (
+          <EmptyState icon="checkmark-done-outline" title="Nothing else on offer" description="You are registered for every course offered to your discipline this term." />
+        ) : (
+          <EmptyState icon="school-outline" title="No offered courses yet" description="Your discipline has not offered courses for this term yet." />
+        )
       ) : (
         <>
-          <Text variant="caption" muted>
-            Course registration is done on the web portal.
-          </Text>
-          {notRegistered.map((item) => (
-            <CourseCard
-              key={item.id}
-              code={item.course.courseCode}
-              title={item.course.title}
-              credit={item.course.credit}
-              status={item.status}
-              tag={item.isCompulsory ? "Compulsory" : undefined}
-            />
+          {!first && <Button label="Register for this term" icon="create-outline" onPress={() => router.push("/term-registration" as never)} />}
+          {offeredGroups.map(([label, courses]) => (
+            <View key={label} style={{ gap: 10 }}>
+              <Text variant="subheading">{label}</Text>
+              {courses.map((item) => (
+                <CourseCard
+                  key={item.id}
+                  code={item.course.courseCode}
+                  title={item.course.title}
+                  credit={item.course.credit}
+                  status={item.status}
+                  tag={item.isCompulsory ? "Compulsory" : undefined}
+                />
+              ))}
+            </View>
           ))}
         </>
       )}

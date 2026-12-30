@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Button, Card, EmptyState, ErrorState, Screen, ScreenHeader, SectionHeader, Skeleton, SkeletonList, Text } from "@/components/ui";
 import { ChoiceChips, NoticeCard, OfferedCourseRow } from "@/components/registration/Controls";
 import { useOfferedCourses, useStudentProfile, useTermRegistration, useTerms } from "@/hooks/queries";
+import { useMyPayment, usePaymentConfig } from "@/hooks/payment";
 import { useNow } from "@/hooks/useNow";
 import { useRefresh } from "@/hooks/useRefresh";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -21,6 +22,7 @@ import {
   selectedCourseIds,
   totalCredits,
 } from "@/lib/termRegistration";
+import { TermFeeCard } from "@/components/payment/TermFeeCard";
 import { RequireRole } from "@/components/RequireRole";
 
 function TermRegistrationScreen() {
@@ -29,7 +31,9 @@ function TermRegistrationScreen() {
   const profile = useStudentProfile();
   const terms = useTerms();
   const register = useTermRegistration();
-  const { refreshing, onRefresh } = useRefresh(profile, terms);
+  const { enabled: paymentsEnabled } = usePaymentConfig();
+  const payment = useMyPayment();
+  const { refreshing, onRefresh } = useRefresh(profile, terms, { refetch: async () => paymentsEnabled && payment.refetch() });
 
   const [academicYear, setAcademicYear] = useState("");
   const [regTerm, setRegTerm] = useState("");
@@ -109,6 +113,7 @@ function TermRegistrationScreen() {
           title="Registration submitted"
           description="Your term registration was submitted successfully. It will be reviewed by your discipline office."
         />
+        <TermFeeCard />
         <Button label="Done" onPress={() => router.back()} />
       </Screen>
     );
@@ -143,6 +148,8 @@ function TermRegistrationScreen() {
               </Text>
             )}
           </Card>
+
+          <TermFeeCard />
 
           {!!closedReason && (
             <Card style={{ gap: 4, borderColor: colors.status.warning.fg }}>

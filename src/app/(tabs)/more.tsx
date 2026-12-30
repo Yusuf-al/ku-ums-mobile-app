@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthContext";
 import { env } from "@/config/env";
 import { useStudentProfile } from "@/hooks/queries";
+import { usePaymentConfig } from "@/hooks/payment";
 import { useRefresh } from "@/hooks/useRefresh";
 import { useTheme } from "@/theme/ThemeProvider";
 import { Avatar, Button, Card, ErrorState, Screen, ScreenHeader, SectionHeader, Skeleton, Text } from "@/components/ui";
@@ -56,6 +57,7 @@ export default function MoreScreen() {
   const profile = useStudentProfile();
   const { refreshing, onRefresh } = useRefresh(profile);
   const student = profile.data;
+  const { enabled: paymentsEnabled } = usePaymentConfig();
 
   const confirmSignOut = () =>
     Alert.alert("Sign out?", "You'll need your student ID and password to sign in again.", [
@@ -100,7 +102,10 @@ export default function MoreScreen() {
           <Row icon="time-outline" label="Upcoming classes" onPress={() => router.push("/upcoming-classes" as never)} />
           <Row icon="bus-outline" label="Bus tracking" onPress={() => router.push("/bus" as never)} />
           <Row icon="document-text-outline" label="Exam routine" onPress={() => router.push("/exam-routine" as never)} />
-          <Row icon="create-outline" label="Term registration" onPress={() => router.push("/term-registration" as never)} last />
+          <Row icon="create-outline" label="Term registration" onPress={() => router.push("/term-registration" as never)} last={!paymentsEnabled} />
+          {paymentsEnabled && (
+            <Row icon="receipt-outline" label="Payment slips" onPress={() => router.push("/payment-slips" as never)} last />
+          )}
         </Card>
       </View>
 

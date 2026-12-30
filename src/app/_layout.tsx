@@ -59,6 +59,8 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
           <Stack.Screen name="upcoming-classes" />
           <Stack.Screen name="exam-routine" />
           <Stack.Screen name="term-registration" />
+          <Stack.Screen name="term-payment" />
+          <Stack.Screen name="payment-slips" />
         </Stack.Protected>
 
         {/* Both roles */}

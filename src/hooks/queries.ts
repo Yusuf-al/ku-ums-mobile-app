@@ -10,6 +10,7 @@ import {
   type OfferedCoursesQuery,
 } from "@/api/student.api";
 import { getTermsApi, registerForTermApi } from "@/api/termRegistration.api";
+import { paymentKeys } from "@/hooks/payment";
 import { getMyExamRoutineApi } from "@/api/exam.api";
 import { getMyCumulativeResultApi, getMyTermResultApi } from "@/api/results.api";
 
@@ -91,6 +92,11 @@ export const useTermRegistration = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: registerForTermApi,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.registeredCourses }),
+    // Registering also creates the bill of the term
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.registeredCourses }),
+        queryClient.invalidateQueries({ queryKey: paymentKeys.mine }),
+      ]),
   });
 };

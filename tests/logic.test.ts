@@ -5,9 +5,10 @@ import {
   ASSESSMENT_WEIGHT, buildMarksPayload, changedStudents, hasMarkErrors, isMarksEditable, isScaled, lockMessage, marksError, sanitizeMarksInput, scaledMarks, toRow, toRows,
 } from "../src/lib/teacher/marks";
 import {
-  ageLabel, applyLiveUpdate, cleanDeviceId, clockSkewMs, compassPoint, freshnessOf, isFixFresh, isValidCoordinate, isValidDeviceId, parseLiveUpdate, positionAgeMs, sortBuses, speedKmh, toLocationPayload, toMapPoints, validateBusLogin,
+  ageLabel, applyLiveUpdate, cleanDeviceId, clockSkewMs, compassPoint, freshnessOf, isFixFresh, isValidCoordinate, isValidDeviceId, keepNewer, parseLiveUpdate, positionAgeMs, sortBuses, speedKmh, toLocationPayload, toMapPoints, validateBusLogin,
 } from "../src/lib/bus/rules";
 import { buildMapHtml, buildPointsScript } from "../src/lib/bus/mapHtml";
+import { bearing, distanceMetres, EMPTY_FILTER, filterFix, isSendDue, type Fix } from "../src/lib/bus/gps";
 import type { LiveBusList, PublicBus } from "../src/types/bus";
 import "./setup";
 import { readdirSync, readFileSync } from "node:fs";
@@ -569,6 +570,53 @@ assert.ok(readFileSync(join(appRoot, "app", "(tabs)", "_layout.tsx"), "utf8").in
   assert.equal(parseLiveUpdate({ id: "a" }), null);
   assert.equal(parseLiveUpdate({ id: "a", busId: "B", isTrackingActive: true, latitude: 999, longitude: 1 })?.latitude, null);
   assert.equal(parseLiveUpdate({ id: "a", busId: "B", isTrackingActive: false, latitude: null, longitude: null, updatedAt: 5 })?.updatedAt, null);
+
+  // an update that is older than what is shown never moves the bus back
+  assert.equal(applyLiveUpdate(applied, { ...update!, latitude: 1, updatedAt: "2020-01-01T00:00:00Z" }), applied);
+  const older = { ...list, data: list.data.map((b) => ({ ...b, updatedAt: "2020-01-01T00:00:00Z", latitude: 1 })) };
+  assert.equal(keepNewer(older, applied).data.find((b) => b.id === "a")?.latitude, 22.9);
+  assert.equal(keepNewer(applied, older).data.find((b) => b.id === "a")?.latitude, 22.9);
+  assert.equal(keepNewer(list, undefined), list);
+
+  // GPS readings
+  {
+    const T = 1_000_000;
+    const M = 1 / 111_195; // one metre of latitude in degrees
+    const fix = (over: Partial<Fix> = {}): Fix => ({ latitude: 22.8, longitude: 89.5, speed: 10, heading: 90, accuracy: 5, time: T, ...over });
+    assert.ok(Math.abs(distanceMetres(fix(), fix({ latitude: 22.8 + 100 * M })) - 100) < 0.5);
+    assert.equal(Math.round(bearing(fix(), fix({ longitude: 89.6 }))), 90);
+    assert.equal(Math.round(bearing(fix(), fix({ latitude: 22.7 }))), 180);
+
+    const first = filterFix(EMPTY_FILTER, fix());
+    assert.ok(first.accepted);
+    const next = (over: Partial<Fix>) => filterFix(first.state, fix({ time: T + 2_000, ...over }));
+    assert.equal(next({ latitude: 22.8 + 20 * M }).accepted?.latitude, 22.8 + 20 * M);
+    assert.equal(next({ time: T }).accepted, null); // the same reading twice
+    assert.equal(next({ latitude: 0, longitude: 0 }).accepted, null);
+    // poor accuracy: dropped, but better than nothing after a while, and never when it is useless
+    assert.equal(next({ accuracy: 60 }).accepted, null);
+    assert.ok(next({ accuracy: 60, time: T + 25_000 }).accepted);
+    assert.equal(next({ accuracy: 500, time: T + 60_000 }).accepted, null);
+    // a jump of 2 km in 2 s is dropped, unless the readings keep saying so
+    const far = (n: number) => fix({ latitude: 22.8 + 2_000 * M, time: T + n * 2_000 });
+    const j1 = filterFix(first.state, far(1));
+    const j2 = filterFix(j1.state, far(2));
+    const j3 = filterFix(j2.state, far(3));
+    assert.deepEqual([j1.accepted, j2.accepted], [null, null]);
+    assert.ok(j3.accepted);
+    // standing still: no wandering, and the direction stays
+    const still = next({ speed: 0.2, heading: 251, latitude: 22.8 + 5 * M }).accepted!;
+    assert.deepEqual([still.latitude, still.heading, still.speed], [22.8, 90, 0]);
+    // moving without a direction from the GPS: worked out from the movement
+    assert.equal(Math.round(next({ heading: null, latitude: 22.8 + 20 * M }).accepted!.heading!), 0);
+
+    const moved = fix({ latitude: 22.9 });
+    assert.equal(isSendDue(fix(), null, 0, 0), true);
+    assert.equal(isSendDue(moved, fix(), 0, 1_000), false);
+    assert.equal(isSendDue(moved, fix(), 0, 1_900), true);
+    assert.equal(isSendDue(fix(), fix(), 0, 5_000), false);
+    assert.equal(isSendDue(fix(), fix(), 0, 10_000), true);
+  }
 
   // sign-in form and device id
   assert.ok(validateBusLogin("", "1234"));

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getLiveBusesApi } from "@/api/bus.api";
 import { getChatSocket } from "@/lib/chat/socket";
-import { applyLiveUpdate, clockSkewMs, parseLiveUpdate, POLL_INTERVAL_MS } from "@/lib/bus/rules";
+import { applyLiveUpdate, clockSkewMs, keepNewer, parseLiveUpdate, POLL_INTERVAL_MS } from "@/lib/bus/rules";
 import type { LiveBusList } from "@/types/bus";
 
 export const busKeys = { live: ["bus", "live"] as const };
@@ -45,7 +45,7 @@ export function useLiveBuses() {
     queryKey: busKeys.live,
     queryFn: async ({ signal }): Promise<LiveBusSnapshot> => {
       const list = await getLiveBusesApi({ signal });
-      return { ...list, receivedAt: Date.now() };
+      return keepNewer({ ...list, receivedAt: Date.now() }, queryClient.getQueryData<LiveBusSnapshot>(busKeys.live));
     },
     refetchInterval: POLL_INTERVAL_MS,
     retry: false,

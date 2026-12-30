@@ -1,10 +1,12 @@
-import { View } from "react-native";
+import { Image, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Badge, Card, Text } from "@/components/ui";
 import { useTheme } from "@/theme/ThemeProvider";
 import { ageLabel, FRESHNESS_LABEL, positionAgeMs, speedKmh } from "@/lib/bus/rules";
 import type { BusFreshness, PublicBus } from "@/types/bus";
 import type { StatusTone } from "@/theme/tokens";
+
+const busPin = require("../../../assets/bus/bus-pin.png");
 
 const TONE: Record<BusFreshness, StatusTone> = { live: "success", stale: "warning", idle: "neutral" };
 
@@ -25,7 +27,7 @@ export function BusCard({ bus, freshness, nowMs, skewMs, onPress }: Props) {
   return (
     <Card onPress={onPress} accessibilityLabel={`${bus.busId}, ${FRESHNESS_LABEL[freshness]}`} style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <Ionicons name="bus-outline" size={24} color={freshness === "idle" ? colors.mutedForeground : colors.primary} />
+        <Image source={busPin} style={{ width: 38, height: 38, opacity: freshness === "idle" ? 0.45 : 1 }} accessible={false} />
         <View style={{ flex: 1 }}>
           <Text variant="bodyStrong">{bus.busId}</Text>
           <Text variant="caption" muted numberOfLines={1}>

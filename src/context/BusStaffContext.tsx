@@ -4,6 +4,7 @@ import { setBusSessionEndedHandler } from "@/lib/bus/busHttp";
 import { clearBusSession, loadBusSession, saveBusSession } from "@/lib/bus/busSession";
 import { getDeviceId, getDeviceName } from "@/lib/bus/device";
 import { validateBusLogin } from "@/lib/bus/rules";
+import { endBusSharing } from "@/lib/bus/sharing";
 import { ApiError } from "@/lib/http";
 import type { BusDeviceStatus, BusSummary } from "@/types/bus";
 
@@ -41,6 +42,7 @@ export function BusStaffProvider({ children }: { children: ReactNode }) {
 
   const end = useCallback(async (message?: string) => {
     credentials.current = null;
+    await endBusSharing();
     await clearBusSession();
     setBus(null);
     setDeviceStatus(null);
@@ -59,7 +61,10 @@ export function BusStaffProvider({ children }: { children: ReactNode }) {
     (async () => {
       const saved = await loadBusSession();
       if (cancelled) return;
-      if (!saved) return setStatus("signedOut");
+      if (!saved) {
+        void endBusSharing(); // nothing may run without a bus session
+        return setStatus("signedOut");
+      }
       setBus(saved.bus);
       setDeviceStatus("APPROVED");
       setStatus("signedIn");
@@ -117,7 +122,8 @@ export function BusStaffProvider({ children }: { children: ReactNode }) {
   }, [attempt, end]);
 
   const signOut = useCallback(async () => {
-    // Stop the live dot for the students first. Best effort: the server also drops a stale one.
+    // No more positions, then remove the live dot for the students. Best effort: the server also drops a stale one.
+    await endBusSharing();
     try {
       if (status === "signedIn") await stopSharingApi();
     } catch {

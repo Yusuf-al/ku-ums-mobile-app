@@ -87,7 +87,9 @@ function Sharing() {
         <Badge label={on ? "Sharing live" : sharing.phase === "starting" ? "Starting..." : "Not sharing"} tone={on ? "success" : "neutral"} dot />
         <Text muted align="center">
           {on
-            ? "Students and teachers can see this bus on the map. Keep the app open: the screen stays on."
+            ? sharing.background
+              ? "Students and teachers can see this bus on the map. You can lock the phone or use other apps. Closing the app from the recent apps list stops it."
+              : "Students and teachers can see this bus on the map. Keep the app open: the screen stays on."
             : "Start sharing when the bus leaves. Students and teachers see it on their map."}
         </Text>
         {!on && bus?.isTrackingActive && sharing.phase === "idle" && (
@@ -121,6 +123,12 @@ function Sharing() {
             </Text>
           )}
         </Card>
+      )}
+
+      {on && sharing.background && (
+        <Text variant="caption" muted>
+          If sharing stops when the phone is locked, open the phone settings for this app and set Battery to Unrestricted (No restrictions).
+        </Text>
       )}
 
       <Card style={{ gap: 2 }}>

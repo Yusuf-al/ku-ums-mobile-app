@@ -3,8 +3,6 @@ import type { BusFreshness, BusLiveUpdate, LiveBusList, LocationPayload, PublicB
 /** Khulna University, for a map with nothing to show yet. */
 export const CAMPUS_CENTER = { latitude: 22.8993, longitude: 89.5026 } as const;
 
-/** The phone sends its newest GPS fix this often. */
-export const SEND_INTERVAL_MS = 5_000;
 /** A fix older than this is not sent: the GPS has lost the sky. */
 export const MAX_FIX_AGE_MS = 20_000;
 /** Viewers refresh this often while the socket is not connected. */
@@ -122,9 +120,27 @@ export function sortBuses(buses: PublicBus[], list: Pick<LiveBusList, "liveWindo
   );
 }
 
+const isOlder = (a: string | null, b: string | null) => Boolean(b) && (!a || Date.parse(a) < Date.parse(b as string));
+
+/** A list that was on its way while a newer position came over the socket must not move the bus back. */
+export function keepNewer<T extends LiveBusList>(fetched: T, current: LiveBusList | undefined): T {
+  if (!current) return fetched;
+  const shown = new Map(current.data.map((bus) => [bus.id, bus]));
+  return {
+    ...fetched,
+    data: fetched.data.map((bus) => {
+      const now = shown.get(bus.id);
+      return now && isOlder(bus.updatedAt, now.updatedAt)
+        ? { ...bus, isTrackingActive: now.isTrackingActive, latitude: now.latitude, longitude: now.longitude, speed: now.speed, heading: now.heading, updatedAt: now.updatedAt }
+        : bus;
+    }),
+  };
+}
+
 /** Applies a socket update to the list. Unknown buses are ignored (the next poll adds them). */
 export function applyLiveUpdate<T extends LiveBusList>(list: T, update: BusLiveUpdate): T {
-  if (!list.data.some((bus) => bus.id === update.id)) return list;
+  const known = list.data.find((bus) => bus.id === update.id);
+  if (!known || isOlder(update.updatedAt, known.updatedAt)) return list;
   return {
     ...list,
     data: list.data.map((bus) =>
@@ -177,6 +193,13 @@ export const isValidDeviceId = (value: string) => /^[A-Za-z0-9._:-]{8,128}$/.tes
 
 /** Keeps only what the server accepts, so a strange vendor id cannot make every sign-in fail. */
 export const cleanDeviceId = (value: string) => value.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 128);
+
+/** The viewer. Only for the map on this phone. */
+export interface MyLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+}
 
 export interface MapPoint {
   id: string;

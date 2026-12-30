@@ -49,7 +49,7 @@ export default function BusDetailScreen() {
             </Card>
           ) : (
             <View style={{ flex: 1 }}>
-              <BusMap points={points} selectedId={bus.id} follow={follow} />
+              <BusMap points={points} selectedId={bus.id} follow={follow} onStopFollowing={() => setFollow(false)} />
               <Pressable
                 onPress={() => setFollow((value) => !value)}
                 accessibilityRole="switch"
@@ -70,7 +70,7 @@ export default function BusDetailScreen() {
                   borderColor: colors.border,
                 }}
               >
-                <Ionicons name="locate" size={16} color={follow ? colors.primaryForeground : colors.primary} />
+                <Ionicons name="navigate" size={16} color={follow ? colors.primaryForeground : colors.primary} />
                 <Text variant="label" color={follow ? colors.primaryForeground : colors.primary}>
                   Follow
                 </Text>

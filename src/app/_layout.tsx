@@ -16,8 +16,10 @@ import {
 import { Figtree_600SemiBold, Figtree_700Bold, Figtree_800ExtraBold } from "@expo-google-fonts/figtree";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { BusStaffProvider, useBusStaff } from "@/context/BusStaffContext";
+import { startOfflineStore } from "@/lib/offline";
 import { queryClient, startFocusManager } from "@/lib/queryClient";
-import { ThemeProvider, useTheme } from "@/theme/ThemeProvider";
+import { ThemeProvider, useAllowAccent, useTheme } from "@/theme/ThemeProvider";
+import { PushManager } from "@/components/PushManager";
 import { BootError } from "@/components/BootError";
 import { AnimatedSplash, SPLASH_BACKGROUND } from "@/components/AnimatedSplash";
 
@@ -28,6 +30,7 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
   // Bus staff sign in separately from students and teachers
   const { status: busStatus } = useBusStaff();
   const { colors, scheme } = useTheme();
+  useAllowAccent(status === "signedIn" && role === "STUDENT");
 
   // The animated splash stays on top until the session check is done.
   useEffect(() => {
@@ -39,6 +42,7 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
 
   return (
     <>
+      {status === "signedIn" && <PushManager />}
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         {/*
@@ -66,10 +70,14 @@ function RootNavigator({ onReady }: { onReady: () => void }) {
         {/* Both roles */}
         <Stack.Protected guard={status === "signedIn"}>
           <Stack.Screen name="notifications" />
+          <Stack.Screen name="calendar" />
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="change-password" />
           <Stack.Screen name="announcements/index" />
           <Stack.Screen name="announcements/[id]" />
           <Stack.Screen name="chat/index" />
           <Stack.Screen name="chat/[courseId]" />
+          <Stack.Screen name="chat/files/[courseId]" />
           <Stack.Screen name="bus/index" />
           <Stack.Screen name="bus/[id]" />
         </Stack.Protected>
@@ -107,6 +115,7 @@ export default function RootLayout() {
   const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => startFocusManager(), []);
+  useEffect(() => startOfflineStore(queryClient), []);
 
   // A font failure should not brick the app: fall back to system fonts.
   const fontsReady = fontsLoaded || !!fontError;

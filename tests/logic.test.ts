@@ -11,11 +11,11 @@ import { buildMapHtml, buildPointsScript } from "../src/lib/bus/mapHtml";
 import { bearing, distanceMetres, EMPTY_FILTER, filterFix, isSendDue, type Fix } from "../src/lib/bus/gps";
 import type { LiveBusList, PublicBus } from "../src/types/bus";
 import "./setup";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { toMinutes, formatMinutes, zonedNow, weekDates, formatCalDate, weekdayIndex } from "../src/lib/datetime";
-import { upcomingOccurrences, todaysClasses } from "../src/lib/schedule";
+import { toMinutes, formatMinutes, zonedNow, weekDates, formatCalDate, weekdayIndex, parseDateKey } from "../src/lib/datetime";
+import { changeText, classesOnDate, takesPlace, upcomingOccurrences, todaysClasses } from "../src/lib/schedule";
 import { normalizeCumulative, normalizeTermResult, standingLabel } from "../src/lib/results";
 import { getSectionLabel, isSectionExempt, isQuizType, matchesSectionFilter, CREATABLE_ASSESSMENT_TYPES } from "../src/lib/assessmentRules";
 import { countdownLabel, daysUntilExam, formatExamDate, groupExamsByDate, upcomingExams } from "../src/lib/exam";
@@ -25,16 +25,22 @@ import type { RegistrationTerm } from "../src/types/termRegistration";
 import type { OfferedCourse } from "../src/types/course";
 import { getAttendanceLevel, buildSessionLookup, sessionStatusFor, sessionStatusLabel } from "../src/lib/attendance";
 import type { DailyAttendance } from "../src/types/attendance";
+import { chatFileSource, photoThumbnail } from "../src/lib/chat/files";
 import { linkify, toSafeHref } from "../src/lib/chat/linkify";
 import { normalizePickedName, validateChatFile, extOf } from "../src/lib/chat/upload.rules";
 import { canSendMessage, sendBlockedReason } from "../src/lib/chat/permission";
 import { chatDayLabel, formatChatTime } from "../src/lib/chat/time";
 import { createOutboxItem, hasGap, mergeMessages, newMessageId, withOutbox } from "../src/lib/chat/outbox";
 import type { ChatMember, ChatMessage, MessagesPage } from "../src/types/chat";
-import { buildMarkPayload, checkBodyFor, countMarks, isActiveOffering, marksFromSession, taskState } from "../src/lib/teacher/attendance";
+import { buildMarkPayload, canChangeClass, checkBodyFor, countMarks, isActiveOffering, marksFromSession, schedulesHeldToday, taskState } from "../src/lib/teacher/attendance";
 import { validateAssessmentForm, valuesFromAssessment, EMPTY_ASSESSMENT_FORM, type AssessmentFormValues } from "../src/lib/teacher/assessmentForm";
 import type { AttendanceRoster, CheckMarkedResponse } from "../src/types/teacher";
-import type { ClassScheduleItem } from "../src/types/schedule";
+import type { ClassChange, ClassScheduleItem } from "../src/types/schedule";
+import { calendarEvents, monthWeeks, shiftMonth } from "../src/lib/calendar";
+import { channelId, isOurChannel, TONES } from "../src/lib/tones";
+import { isStrongPassword } from "../src/lib/password";
+import { ACCENT_OPTIONS, withAccent } from "../src/theme/accents";
+import { darkColors, lightColors } from "../src/theme/tokens";
 
 // --- time parsing: every format the backend has been seen to send
 assert.equal(toMinutes("01:00 PM"), 13 * 60);
@@ -174,6 +180,19 @@ assert.equal(normalizePickedName({ uri: "f", name: "IMG_1.HEIC", mimeType: "imag
 assert.equal(normalizePickedName({ uri: "f", name: "clip", mimeType: "video/mp4" }), "clip.mp4");
 assert.equal(normalizePickedName({ uri: "f", name: "a.docx", mimeType: "application/zip" }), "a.docx");
 assert.equal(extOf("Report.Final.PDF"), "pdf");
+
+// --- chat: where a shared file is downloaded from
+{
+  const fileUrl = "https://res.cloudinary.com/demo/raw/upload/v1/university/chat/g/a.pdf";
+  const api = "https://api.example.com/api/v1";
+  // Cloudinary refuses public PDF links, so documents come from our server, with the token
+  assert.deepEqual(chatFileSource({ id: "m1", fileUrl, fileResourceType: "raw" }, api), { url: `${api}/chat/messages/m1/download`, withToken: true });
+  // The token never goes to another address
+  for (const type of ["image", "video"] as const) {
+    assert.deepEqual(chatFileSource({ id: "m1", fileUrl, fileResourceType: type }, api), { url: fileUrl, withToken: false });
+  }
+  assert.equal(photoThumbnail("https://x/image/upload/v1/a.png"), "https://x/image/upload/c_fill,w_320,h_320,q_auto/v1/a.png");
+}
 
 // --- chat: who may send (mirrors the backend)
 assert.equal(canSendMessage("MEMBER", "ALL_MEMBERS", false), true);
@@ -487,9 +506,9 @@ sourceFiles(appRoot).forEach((file) => {
   assert.ok(!/\/announcement\/(approvals|approval-route|options|my)|\/announcement\/attachments["'`?]|\/announcement\/[^"'`]*\/(approve|reject|withdraw)/.test(text), `announcement write endpoint in ${file}`);
   assert.ok(!/["'`]\/announcement["'`]/.test(text) || !/method:\s*"(POST|PATCH|PUT|DELETE)"/.test(text.split("/announcement")[1] ?? ""), `announcement write call in ${file}`);
 });
-// Shared by both roles: notifications are per user on the backend (src/app/notifications.tsx).
+// Shared by both roles: notifications are per user on the backend, and everybody has the calendar, settings and a password.
 const screensOutsideRoleFolders = sourceFiles(join(appRoot, "app")).filter(
-  (file) => !/[\\/](_layout|login|setup-required|notifications)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat|announcements|bus|bus-staff)[\\/]/.test(file)
+  (file) => !/[\\/](_layout|login|setup-required|notifications|calendar|settings|change-password)\.tsx$/.test(file) && !/[\\/](\(tabs\)|teacher|chat|announcements|bus|bus-staff)[\\/]/.test(file)
 );
 assert.ok(screensOutsideRoleFolders.length >= 7);
 screensOutsideRoleFolders.forEach((file) =>
@@ -656,3 +675,97 @@ assert.ok(readFileSync(join(appRoot, "app", "(tabs)", "_layout.tsx"), "utf8").in
 }
 
 console.log("All logic tests passed");
+
+// ---------- cancelled and moved classes ----------
+{
+  const change = (over: Partial<ClassChange>): ClassChange => ({
+    id: "c1", date: "2025-12-15", status: "CANCELLED", newDate: null, newStartTime: null, newEndTime: null, note: null, newClassroom: null, ...over,
+  });
+  const room = { id: "r2", roomNo: "305" };
+  // Monday 15 Dec 2025, 10:30 in Dhaka
+  const monday = zonedNow(new Date("2025-12-15T04:30:00Z"));
+  const on = (items: ClassScheduleItem[], key: string) => classesOnDate(items, parseDateKey(key)!, monday, new Map());
+
+  const cancelled = { ...mk("k1", "MONDAY", "10:00 AM", "11:00 AM"), changes: [change({ note: "Conference" })] };
+  const [gone] = on([cancelled], "2025-12-15");
+  assert.equal(gone.notice, "CANCELLED");
+  assert.equal(takesPlace(gone), false);
+  assert.equal(on([cancelled], "2025-12-22")[0].notice, null); // only that one date
+  assert.deepEqual(schedulesHeldToday([cancelled], monday), []);
+  assert.equal(canChangeClass(gone, monday, null), true); // can still be put back before its end
+
+  const moved = {
+    ...mk("k1", "MONDAY", "10:00 AM", "11:00 AM"),
+    changes: [change({ status: "MOVED", newDate: "2025-12-16", newStartTime: "02:00 PM", newEndTime: "03:00 PM", newClassroom: room })],
+  };
+  const [away] = on([moved], "2025-12-15");
+  assert.equal(away.notice, "MOVED_AWAY");
+  assert.equal(away.startMinutes, 600); // the original time stays visible
+  assert.equal(changeText(away), "Moved to Tue, 16 Dec, 02:00 PM, room 305");
+  const [here] = on([moved], "2025-12-16");
+  assert.equal(here.notice, "MOVED_HERE");
+  assert.equal(here.startMinutes, 14 * 60);
+  assert.equal(here.room, "305");
+  assert.equal(here.originalDate, "2025-12-15"); // what the server wants to hear
+  assert.equal(on([{ ...moved, changes: undefined }], "2025-12-16").length, 0); // an older server
+
+  // To another time on the same day: both are in the list, with different keys
+  const sameDay = {
+    ...mk("k1", "MONDAY", "09:00 AM", "10:00 AM"),
+    changes: [change({ status: "MOVED", newDate: "2025-12-15", newStartTime: "02:00 PM", newEndTime: "03:00 PM", newClassroom: room })],
+  };
+  const both = on([sameDay], "2025-12-15");
+  assert.deepEqual(both.map((c) => c.notice), ["MOVED_AWAY", "MOVED_HERE"]);
+  assert.equal(new Set(both.map((c) => c.key)).size, 2);
+  assert.equal(schedulesHeldToday([sameDay], monday).length, 1);
+  assert.equal(canChangeClass(both[1], monday, "PENDING"), true);
+  assert.equal(canChangeClass(both[1], monday, "TAKEN"), false);
+  const over = on([mk("k2", "MONDAY", "09:00 AM", "10:00 AM")], "2025-12-15")[0];
+  assert.equal(canChangeClass(over, monday, "NOT_TAKEN"), false);
+}
+
+// ---------- academic calendar ----------
+{
+  const weeks = monthWeeks("2027-02"); // starts on a Monday, 28 days
+  assert.equal(weeks.length, 5);
+  assert.equal(weeks[0][1].day, 1);
+  assert.equal(monthWeeks("2026-02").length, 4); // starts on a Sunday, 28 days
+  assert.equal(shiftMonth("2026-12", 1), "2027-01");
+  assert.equal(shiftMonth("2027-01", -1), "2026-12");
+  const events = calendarEvents(
+    [{ date: "2027-02-21", type: "HOLIDAY", title: "Language Day" }, { date: "2027-02-10", type: "EXAM_DAY", title: null }],
+    []
+  );
+  assert.deepEqual(events.map((e) => e.title), ["Exam day", "Language Day"]);
+}
+
+// ---------- alerts, password, colours ----------
+{
+  assert.equal(channelId("message", "pop", true), "message-pop-vibrate"); // the same names as on the backend
+  assert.equal(channelId("alert", null, false), "alert-none-still");
+  assert.ok(isOurChannel("alert-none-still") && !isOurChannel("expo_notifications_fallback_notification_channel"));
+  TONES.forEach(({ id }) => assert.ok(existsSync(join(__dirname, "..", "assets", "sounds", `${id}.wav`)), id));
+  assert.deepEqual(resolveNotificationTarget("/schedule", "TEACHER", ""), { kind: "app", href: "/teacher/schedule" });
+  assert.deepEqual(resolveNotificationTarget("/schedule", "STUDENT", ""), { kind: "app", href: "/schedule" });
+  assert.equal(isStrongPassword("Abc12!"), true);
+  assert.equal(isStrongPassword("abcdef1"), false);
+
+  const luminance = (hex: string) =>
+    [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  (["light", "dark"] as const).forEach((scheme) =>
+    ACCENT_OPTIONS.filter((o) => o.id !== "blue").forEach(({ id }) => {
+      const c = withAccent(scheme === "dark" ? darkColors : lightColors, id, scheme);
+      assert.ok(contrast(c.primary, c.primaryForeground) >= 4.5, `${id} ${scheme} button`);
+      assert.ok(contrast(c.secondary, c.secondaryForeground) >= 4.5, `${id} ${scheme} tint`);
+      assert.ok(contrast(c.primary, c.card) >= 4.5, `${id} ${scheme} link`);
+      assert.ok(contrast(c.heroTo, "#ffffff") >= 3, `${id} ${scheme} hero`);
+    })
+  );
+}

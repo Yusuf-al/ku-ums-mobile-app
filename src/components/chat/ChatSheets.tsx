@@ -8,7 +8,7 @@ import type { ChatMember, ChatMessage } from "@/types/chat";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: React.ReactNode }) {
+export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: React.ReactNode }) {
   const { colors, radius } = useTheme();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>

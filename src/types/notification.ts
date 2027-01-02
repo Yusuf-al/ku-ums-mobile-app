@@ -13,7 +13,10 @@ export type NotificationType =
   | "EXAM_ROUTINE_CHANGED"
   | "REGISTRATION_OPENED"
   | "REGISTRATION_APPROVED"
-  | "REGISTRATION_REJECTED";
+  | "REGISTRATION_REJECTED"
+  | "CLASS_CANCELLED"
+  | "CLASS_MOVED"
+  | "CLASS_RESTORED";
 
 export interface AppNotification {
   id: string;

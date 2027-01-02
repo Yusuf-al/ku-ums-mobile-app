@@ -72,7 +72,7 @@ export default function AttendanceScreen() {
           <Skeleton height={230} radius={24} />
           <SkeletonList count={2} lines={4} />
         </>
-      ) : average.isError || courses.isError ? (
+      ) : average.isLoadingError || courses.isLoadingError ? (
         <ErrorState
           title="Couldn't load attendance"
           onRetry={() => {
@@ -112,7 +112,7 @@ export default function AttendanceScreen() {
             <SectionHeader title="Recent records" />
             {daily.isPending ? (
               <SkeletonList count={2} lines={2} />
-            ) : daily.isError ? (
+            ) : daily.isLoadingError ? (
               <ErrorState title="Couldn't load recent records" onRetry={() => void daily.refetch()} />
             ) : recent.length === 0 ? (
               <EmptyState icon="time-outline" title="No records yet" description="Marked classes will be listed here." />

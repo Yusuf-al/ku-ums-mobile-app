@@ -82,8 +82,8 @@ export const useTermResult = (termId: string | null) =>
     enabled: termId !== null,
   });
 
-export const useExamRoutine = () =>
-  useQuery({ queryKey: queryKeys.examRoutine, queryFn: ({ signal }) => getMyExamRoutineApi({ signal }) });
+export const useExamRoutine = ({ enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({ queryKey: queryKeys.examRoutine, queryFn: ({ signal }) => getMyExamRoutineApi({ signal }), enabled });
 
 export const useTerms = () =>
   useQuery({ queryKey: queryKeys.terms, queryFn: ({ signal }) => getTermsApi({ signal }) });

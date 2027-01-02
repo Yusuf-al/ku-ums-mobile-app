@@ -4,7 +4,8 @@ import { Badge, Button, Card, Text } from "@/components/ui";
 import { useTheme } from "@/theme/ThemeProvider";
 import { accentFor } from "@/lib/accent";
 import { formatCalDate, formatMinutes } from "@/lib/datetime";
-import type { ClassOccurrence, ClassState } from "@/lib/schedule";
+import { takesPlace, type ClassOccurrence, type ClassState } from "@/lib/schedule";
+import { ClassChangeNote } from "@/components/schedule/ClassChangeNote";
 import { TASK_META, type TaskState } from "@/lib/teacher/attendance";
 import type { StatusTone } from "@/theme/tokens";
 
@@ -23,17 +24,20 @@ interface TeacherClassCardProps {
   showDate?: boolean;
   /** Opens the attendance screen. Omitted for classes that are not today. */
   onOpen?: () => void;
+  /** Opens the screen to cancel or move this class. Omitted when it can no longer change. */
+  onChange?: () => void;
 }
 
-export function TeacherClassCard({ item, task, enrolled, showDate, onOpen }: TeacherClassCardProps) {
+export function TeacherClassCard({ item, task, enrolled, showDate, onOpen, onChange }: TeacherClassCardProps) {
   const { colors, scheme } = useTheme();
   const accent = accentFor(item.courseCode, scheme);
-  const meta = STATE_META[item.state];
+  const held = takesPlace(item);
+  const meta = held ? STATE_META[item.state] : null;
   const taskMeta = task ? TASK_META[task] : null;
 
   const taken = task === "TAKEN";
   const needsAction = task === "DUE" || task === "NOT_TAKEN" || task === "PENDING";
-  const barColor = task === "NOT_TAKEN" ? colors.destructive : taken ? colors.status.success.fg : accent.color;
+  const barColor = task === "NOT_TAKEN" ? colors.destructive : !held ? colors.border : taken ? colors.status.success.fg : accent.color;
 
   return (
     <Card
@@ -59,15 +63,17 @@ export function TeacherClassCard({ item, task, enrolled, showDate, onOpen }: Tea
           </View>
         </View>
 
+        <ClassChangeNote item={item} />
+
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Ionicons name="time-outline" size={14} color={colors.mutedForeground} />
-          <Text variant="caption" muted>
+          <Text variant="caption" muted style={held ? undefined : { textDecorationLine: "line-through" }}>
             {showDate ? `${formatCalDate(item.date)} · ` : ""}
             {formatMinutes(item.startMinutes)} - {formatMinutes(item.endMinutes)}
           </Text>
         </View>
 
-        {!!item.room && (
+        {held && !!item.room && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Ionicons name="location-outline" size={14} color={colors.mutedForeground} />
             <Text variant="caption" muted numberOfLines={1} style={{ flex: 1 }}>
@@ -94,6 +100,18 @@ export function TeacherClassCard({ item, task, enrolled, showDate, onOpen }: Tea
               icon={taken ? "eye-outline" : "checkmark-done-outline"}
               label={taken ? "View attendance" : task === "NOT_TAKEN" ? "Take attendance now" : "Take attendance"}
               onPress={onOpen}
+            />
+          </View>
+        )}
+
+        {onChange && (
+          <View style={{ marginTop: 4 }}>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="swap-horizontal-outline"
+              label={item.notice ? "Change or put back" : "Cancel or move class"}
+              onPress={onChange}
             />
           </View>
         )}

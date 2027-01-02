@@ -1,10 +1,14 @@
 import { requestData } from "@/lib/http";
 import type {
   ChatAttachment,
+  ChatFileKind,
+  ChatFilesPage,
   ChatGroup,
   ChatMember,
   ChatMessage,
+  ChatUnreadRow,
   MessagesPage,
+  MuteDuration,
 } from "@/types/chat";
 
 type ReadReceiptRow = { messageId: string; memberId: string; seenAt: string };
@@ -22,6 +26,15 @@ export const chatApi = {
       query: { limit: params.limit, cursor: params.cursor },
       signal,
     }),
+
+  getFiles: (groupId: string, params: { kind: ChatFileKind; cursor?: string; limit?: number }, signal?: AbortSignal) =>
+    requestData<ChatFilesPage>(`/chat/groups/${groupId}/files`, { query: params, signal }),
+
+  getUnreadCounts: (signal?: AbortSignal) => requestData<ChatUnreadRow[]>("/chat/unread-counts", { signal }),
+
+  /** Null switches the sound on again. */
+  mute: (groupId: string, duration: MuteDuration | null) =>
+    requestData<{ mutedUntil: string | null }>(`/chat/groups/${groupId}/mute`, { method: "PATCH", body: { duration } }),
 
   createMessage: (
     groupId: string,

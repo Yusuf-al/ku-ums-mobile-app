@@ -10,11 +10,12 @@ interface ChatHeaderProps {
   subtitle?: string;
   /** Show the chevron that goes back one screen (the room → the chat list). */
   onBack?: () => void;
+  backLabel?: string;
   right?: React.ReactNode;
 }
 
 /** Always shows a labelled "Home" button, so the student can leave chat from anywhere. */
-export function ChatHeader({ title, subtitle, onBack, right }: ChatHeaderProps) {
+export function ChatHeader({ title, subtitle, onBack, backLabel = "Back to chat list", right }: ChatHeaderProps) {
   const { colors, radius } = useTheme();
   const homeHref = useHomeHref();
 
@@ -32,7 +33,7 @@ export function ChatHeader({ title, subtitle, onBack, right }: ChatHeaderProps) 
       }}
     >
       {onBack && (
-        <Pressable onPress={onBack} hitSlop={10} accessibilityRole="button" accessibilityLabel="Back to chat list" style={{ padding: 4 }}>
+        <Pressable onPress={onBack} hitSlop={10} accessibilityRole="button" accessibilityLabel={backLabel} style={{ padding: 4 }}>
           <Ionicons name="chevron-back" size={24} color={colors.ink} />
         </Pressable>
       )}

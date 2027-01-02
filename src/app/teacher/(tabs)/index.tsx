@@ -12,9 +12,11 @@ import { useAssignedCourses, useAttendanceChecks, useTeacherProfile, useTeacherS
 import { useNow } from "@/hooks/useNow";
 import { useRefresh } from "@/hooks/useRefresh";
 import { useTheme } from "@/theme/ThemeProvider";
-import { greetingFor, MONTHS_FULL, WEEKDAYS_FULL, weekdayIndex, zonedNow } from "@/lib/datetime";
-import { classesOnDate } from "@/lib/schedule";
-import { activeSchedules, taskState } from "@/lib/teacher/attendance";
+import { greetingFor, MONTHS_FULL, WEEKDAYS_FULL, zonedNow } from "@/lib/datetime";
+import { classesOnDate, takesPlace } from "@/lib/schedule";
+import { HolidayBanner } from "@/components/calendar/HolidayBanner";
+import { OfflineNotice } from "@/components/OfflineNotice";
+import { activeSchedules, canChangeClass, schedulesHeldToday, taskState } from "@/lib/teacher/attendance";
 import { BrandFooter } from "@/components/Brand";
 
 const NO_INSTRUCTORS = new Map<string, string[]>();
@@ -43,10 +45,7 @@ export default function TeacherHomeScreen() {
   const chat = useChatOverview();
 
   const schedules = useMemo(() => activeSchedules(schedule.data ?? []), [schedule.data]);
-  const todaySchedules = useMemo(
-    () => schedules.filter((item) => item.isActive !== false && weekdayIndex(item.day) === z.weekday),
-    [schedules, z.weekday]
-  );
+  const todaySchedules = schedulesHeldToday(schedules, z);
   const checks = useAttendanceChecks(todaySchedules, z.dateKey);
 
   const { refreshing, onRefresh } = useRefresh(profile, schedule, assigned, { refetch: checks.refetch });
@@ -54,7 +53,7 @@ export default function TeacherHomeScreen() {
   const classes = classesOnDate(schedules, z, z, NO_INSTRUCTORS);
   const enrolled = useMemo(() => new Map((assigned.data ?? []).map((c) => [c.id, c.enrolledStudentsCount])), [assigned.data]);
 
-  const states = classes.map((c) => taskState(c, checks.markedById.get(c.scheduleId)));
+  const states = classes.map((c) => (takesPlace(c) ? taskState(c, checks.markedById.get(c.scheduleId)) : null));
   const taken = states.filter((s) => s === "TAKEN").length;
   const notTaken = states.filter((s) => s === "NOT_TAKEN").length;
   const toDo = states.filter((s) => s === "PENDING" || s === "DUE").length;
@@ -101,6 +100,8 @@ export default function TeacherHomeScreen() {
         </View>
       </View>
 
+      <OfflineNotice query={schedule} />
+
       {/* Today at a glance */}
       <LinearGradient
         colors={[colors.heroFrom, colors.heroTo]}
@@ -117,7 +118,7 @@ export default function TeacherHomeScreen() {
           </Text>
         </View>
         <View style={{ flexDirection: "row" }}>
-          <Stat label="Classes" value={classes.length} />
+          <Stat label="Classes" value={classes.filter(takesPlace).length} />
           <Stat label="Taken" value={taken} />
           <Stat label="To do" value={toDo} />
           <Stat label="Not taken" value={notTaken} />
@@ -157,9 +158,11 @@ export default function TeacherHomeScreen() {
           </Text>
         </View>
 
+        <HolidayBanner date={z} />
+
         {schedule.isPending ? (
           <SkeletonList count={2} lines={4} />
-        ) : schedule.isError ? (
+        ) : schedule.isLoadingError ? (
           <ErrorState title="Couldn't load your classes" onRetry={() => void schedule.refetch()} />
         ) : classes.length === 0 ? (
           <EmptyState icon="cafe-outline" title="No classes today" description="Your weekly timetable is on the Schedule tab." />
@@ -170,12 +173,17 @@ export default function TeacherHomeScreen() {
               item={item}
               task={states[i] ?? null}
               enrolled={enrolled.get(item.offeredCourseId)}
-              onOpen={() => router.push(`/teacher/attendance/${item.scheduleId}` as never)}
+              onOpen={takesPlace(item) ? () => router.push(`/teacher/attendance/${item.scheduleId}` as never) : undefined}
+              onChange={
+                canChangeClass(item, z, states[i] ?? null)
+                  ? () => router.push(`/teacher/class-change/${item.scheduleId}?date=${item.originalDate}` as never)
+                  : undefined
+              }
             />
           ))
         )}
 
-        {checks.isError && !schedule.isError && (
+        {checks.isError && !schedule.isLoadingError && (
           <Text variant="caption" muted align="center">
             Some attendance statuses could not be checked. Pull down to retry.
           </Text>

@@ -7,9 +7,11 @@ import { useAssignedCourses, useAttendanceChecks, useTeacherSchedule } from "@/h
 import { useNow } from "@/hooks/useNow";
 import { useRefresh } from "@/hooks/useRefresh";
 import { useTheme } from "@/theme/ThemeProvider";
-import { formatCalDate, sameDate, WEEKDAYS_FULL, WEEKDAYS_SHORT, weekDates, weekdayIndex, zonedNow } from "@/lib/datetime";
-import { classesOnDate } from "@/lib/schedule";
-import { activeSchedules, taskState } from "@/lib/teacher/attendance";
+import { formatCalDate, sameDate, WEEKDAYS_FULL, WEEKDAYS_SHORT, weekDates, zonedNow } from "@/lib/datetime";
+import { classesOnDate, takesPlace, weeklyClasses } from "@/lib/schedule";
+import { HolidayBanner } from "@/components/calendar/HolidayBanner";
+import { OfflineNotice } from "@/components/OfflineNotice";
+import { activeSchedules, canChangeClass, schedulesHeldToday, taskState } from "@/lib/teacher/attendance";
 
 type Range = "this" | "next" | "all";
 
@@ -30,7 +32,7 @@ export default function TeacherScheduleScreen() {
   const assigned = useAssignedCourses();
 
   const items = useMemo(() => activeSchedules(schedule.data ?? []), [schedule.data]);
-  const todayItems = useMemo(() => items.filter((i) => weekdayIndex(i.day) === z.weekday), [items, z.weekday]);
+  const todayItems = schedulesHeldToday(items, z);
   const checks = useAttendanceChecks(todayItems, z.dateKey);
   const { refreshing, onRefresh } = useRefresh(schedule, assigned, { refetch: checks.refetch });
 
@@ -45,11 +47,12 @@ export default function TeacherScheduleScreen() {
 
   const dayClasses = selectedDate ? classesOnDate(items, selectedDate, z, NO_INSTRUCTORS) : [];
   const grouped = weekDates(z, 0)
-    .map((date) => ({ date, classes: classesOnDate(items, date, z, NO_INSTRUCTORS) }))
+    .map((date) => ({ date, classes: classesOnDate(weeklyClasses(items), date, z, NO_INSTRUCTORS) }))
     .filter((group) => group.classes.length > 0);
 
   return (
     <Screen header={<ScreenHeader title="Class schedule" subtitle="Your weekly timetable" />} onRefresh={onRefresh} refreshing={refreshing} contentStyle={{ gap: 16 }}>
+      <OfflineNotice query={schedule} />
       <Segmented options={RANGES} value={range} onChange={setRange} />
 
       {range !== "all" && (
@@ -57,7 +60,7 @@ export default function TeacherScheduleScreen() {
           {dates.map((date) => {
             const selected = date.weekday === selectedWeekday;
             const today = sameDate(date, z);
-            const hasClasses = items.some((i) => weekdayIndex(i.day) === date.weekday);
+            const hasClasses = classesOnDate(items, date, z, NO_INSTRUCTORS).some(takesPlace);
             return (
               <Pressable
                 key={date.weekday}
@@ -89,9 +92,11 @@ export default function TeacherScheduleScreen() {
         </ScrollView>
       )}
 
+      {range !== "all" && selectedDate && <HolidayBanner date={selectedDate} />}
+
       {schedule.isPending ? (
         <SkeletonList count={3} lines={4} />
-      ) : schedule.isError ? (
+      ) : schedule.isLoadingError ? (
         <ErrorState title="Couldn't load your schedule" onRetry={() => void schedule.refetch()} />
       ) : range === "all" ? (
         grouped.length === 0 ? (
@@ -112,14 +117,19 @@ export default function TeacherScheduleScreen() {
         <View style={{ gap: 12 }}>
           {dayClasses.map((item) => {
             // Attendance state is only known for today's classes.
-            const task = item.isToday ? taskState(item, checks.markedById.get(item.scheduleId)) : null;
+            const task = item.isToday && takesPlace(item) ? taskState(item, checks.markedById.get(item.scheduleId)) : null;
             return (
               <TeacherClassCard
                 key={item.key}
                 item={item}
                 task={task}
                 enrolled={enrolled.get(item.offeredCourseId)}
-                onOpen={item.isToday ? () => router.push(`/teacher/attendance/${item.scheduleId}` as never) : undefined}
+                onOpen={item.isToday && takesPlace(item) ? () => router.push(`/teacher/attendance/${item.scheduleId}` as never) : undefined}
+                onChange={
+                  canChangeClass(item, z, task)
+                    ? () => router.push(`/teacher/class-change/${item.scheduleId}?date=${item.originalDate}` as never)
+                    : undefined
+                }
               />
             );
           })}

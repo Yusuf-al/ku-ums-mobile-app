@@ -42,6 +42,7 @@ export const chatKeys = {
   messages: (groupId: string) => ["chat", "messages", groupId] as const,
   outbox: (groupId: string) => ["chat", "outbox", groupId] as const,
   preview: (groupId: string) => ["chat", "preview", groupId] as const,
+  files: (groupId: string) => ["chat", "files", groupId] as const,
 };
 
 /** Guards the cache against malformed payloads (for example a raw ack envelope). */
@@ -254,7 +255,9 @@ function storeMessages(qc: QueryClient, groupId: string, incoming: ChatMessage[]
     changed = true;
     return { ...old, pages };
   });
-  if (changed) void qc.invalidateQueries({ queryKey: chatKeys.preview(groupId) });
+  if (!changed) return;
+  void qc.invalidateQueries({ queryKey: chatKeys.preview(groupId) });
+  if (valid.some((message) => message.fileUrl)) void qc.invalidateQueries({ queryKey: chatKeys.files(groupId) });
 }
 
 async function transmit(groupId: string, { message, attachment }: OutboxItem): Promise<ChatMessage> {

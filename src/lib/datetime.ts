@@ -94,6 +94,19 @@ export function weekDates(from: CalDate, weekOffset = 0): CalDate[] {
 export const sameDate = (a: CalDate, b: CalDate) =>
   a.year === b.year && a.month === b.month && a.day === b.day;
 
+/** "2027-01-10" -> CalDate, worked out by hand so no time zone can shift it. */
+export function parseDateKey(key?: string | null): CalDate | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(key ?? "");
+  if (!match) return null;
+  return addDays({ year: Number(match[1]), month: Number(match[2]) - 1, day: Number(match[3]), weekday: 0 }, 0);
+}
+
+/** "2027-01-10" -> "Sun, 10 Jan" */
+export function formatDateKey(key?: string | null, withYear = false): string {
+  const date = parseDateKey(key);
+  return date ? formatCalDate(date, withYear) : (key ?? "-");
+}
+
 /** "Mon, 16 Dec" */
 export function formatCalDate(d: CalDate, withYear = false): string {
   const base = `${WEEKDAYS_SHORT[d.weekday]}, ${d.day} ${MONTHS_SHORT[d.month]}`;

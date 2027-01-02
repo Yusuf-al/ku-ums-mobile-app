@@ -1,5 +1,6 @@
 import type { StatusTone } from "@/theme/tokens";
-import type { ClassOccurrence } from "@/lib/schedule";
+import { dateKey, toMinutes, type ZonedNow } from "@/lib/datetime";
+import { classesOnDate, takesPlace, type ClassOccurrence } from "@/lib/schedule";
 import type { ClassScheduleItem } from "@/types/schedule";
 import type { AttendanceRoster, CheckMarkedResponse, MarkAttendancePayload, MarkStatus, SessionStatus } from "@/types/teacher";
 
@@ -8,6 +9,21 @@ export const isActiveOffering = (status?: string) => !["COMPLETED", "CANCELLED"]
 
 export const activeSchedules = (items: ClassScheduleItem[]) =>
   items.filter((item) => isActiveOffering(item.offeredCourse.status));
+
+const NO_INSTRUCTORS = new Map<string, string[]>();
+
+/** The weekly classes that really take place today, with the ones moved to today. */
+export const schedulesHeldToday = (items: ClassScheduleItem[], now: ZonedNow) =>
+  items.filter((item) => classesOnDate([item], now, now, NO_INSTRUCTORS).some(takesPlace));
+
+/** Cancel, move and put back work until the class is over or its attendance is taken. */
+export function canChangeClass(item: ClassOccurrence, now: ZonedNow, task: TaskState | null): boolean {
+  const change = item.change; // a moved class counts at its new time
+  const movedAway = item.notice === "MOVED_AWAY";
+  const key = movedAway ? (change?.newDate ?? "") : dateKey(item.date);
+  const end = movedAway ? (toMinutes(change?.newEndTime) ?? 0) : item.endMinutes;
+  return task !== "TAKEN" && (key > now.dateKey || (key === now.dateKey && end > now.minutes));
+}
 
 /**
  * TAKEN       attendance has been submitted for today's class

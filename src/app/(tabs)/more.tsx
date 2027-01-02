@@ -69,7 +69,7 @@ export default function MoreScreen() {
     <Screen header={<ScreenHeader title="More" />} onRefresh={onRefresh} refreshing={refreshing}>
       {profile.isPending ? (
         <Skeleton height={190} radius={24} />
-      ) : profile.isError || !student ? (
+      ) : profile.isLoadingError || !student ? (
         <ErrorState title="Couldn't load your profile" onRetry={() => void profile.refetch()} />
       ) : (
         <Card style={{ gap: 12 }}>
@@ -101,6 +101,7 @@ export default function MoreScreen() {
           <Row icon="clipboard-outline" label="Assessments" onPress={() => router.push("/assessments" as never)} />
           <Row icon="time-outline" label="Upcoming classes" onPress={() => router.push("/upcoming-classes" as never)} />
           <Row icon="bus-outline" label="Bus tracking" onPress={() => router.push("/bus" as never)} />
+          <Row icon="calendar-outline" label="Academic calendar" onPress={() => router.push("/calendar" as never)} />
           <Row icon="document-text-outline" label="Exam routine" onPress={() => router.push("/exam-routine" as never)} />
           <Row icon="create-outline" label="Term registration" onPress={() => router.push("/term-registration" as never)} last={!paymentsEnabled} />
           {paymentsEnabled && (
@@ -108,6 +109,10 @@ export default function MoreScreen() {
           )}
         </Card>
       </View>
+
+      <Card style={{ paddingVertical: 0 }}>
+        <Row icon="settings-outline" label="Settings" onPress={() => router.push("/settings" as never)} last />
+      </Card>
 
       {!!env.webPortalUrl && (
         <Card style={{ paddingVertical: 0 }}>

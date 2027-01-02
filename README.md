@@ -78,6 +78,13 @@ New native packages: `socket.io-client`, `expo-image-picker`, `expo-document-pic
 `expo-image-picker` adds a photo-library permission, so rebuild a development/EAS build after
 installing; Expo Go already includes both pickers.
 
+## Alerts, ringtones and offline
+
+- **Alerts** use `expo-notifications` and Firebase. Once: `npx expo install expo-notifications`, put `google-services.json` (package `bd.ac.ku.ums.student`) next to `app.json`, run `node scripts/enable-push.mjs`, upload the FCM V1 service account key to the Expo project, and build a new app. Never commit that key. Alerts do not work in Expo Go.
+- **Ringtones** are the files in `assets/sounds`. A new one also goes in `src/lib/tones.ts` and in `PUSH_TONES` on the backend, then run the script again. Android fixes the sound of a channel for good, so every choice has its own channel (`src/lib/push.ts`).
+- **Offline**: `src/lib/offline.ts` keeps the last timetable, exam routine, results, attendance and calendar in a file. It is deleted on sign-out. To keep another query, add its key there.
+- **Settings of the phone** (dark mode, theme colour, sounds) are in `src/lib/preferences.ts`. Theme colours are for students only.
+
 ## Scope decisions
 
 - First-login password change and email verification stay on the web: the app shows a

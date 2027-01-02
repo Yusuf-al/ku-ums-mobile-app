@@ -22,6 +22,8 @@ import { ExamCard } from "@/components/exam/ExamCard";
 import { countdownLabel, upcomingExams } from "@/lib/exam";
 import { useTheme } from "@/theme/ThemeProvider";
 import { greetingFor, WEEKDAYS_FULL, MONTHS_FULL, zonedNow } from "@/lib/datetime";
+import { HolidayBanner } from "@/components/calendar/HolidayBanner";
+import { OfflineNotice } from "@/components/OfflineNotice";
 import { buildInstructorMap, todaysClasses } from "@/lib/schedule";
 import { buildMarkIndex, isActiveAssessment, sortUpcoming } from "@/lib/assessments";
 import { cleanDisciplineName, formatPercent, toNumber } from "@/lib/format";
@@ -124,6 +126,8 @@ export default function HomeScreen() {
         </View>
       </View>
 
+      <OfflineNotice query={schedule} />
+
       {/* Current term */}
       {courses.isPending ? (
         <Skeleton height={132} radius={radius["3xl"]} />
@@ -205,9 +209,10 @@ export default function HomeScreen() {
             {WEEKDAYS_FULL[z.weekday]} {z.day} {MONTHS_FULL[z.month]} · all lectures and lab sessions
           </Text>
         </View>
+        <HolidayBanner date={z} />
         {schedule.isPending ? (
           <SkeletonList count={2} lines={4} />
-        ) : schedule.isError ? (
+        ) : schedule.isLoadingError ? (
           <ErrorState title="Couldn't load your classes" onRetry={() => void schedule.refetch()} />
         ) : todayClasses.length === 0 ? (
           <EmptyState icon="cafe-outline" title="No classes today" description="Enjoy the day. Your next classes are on the Schedule tab." />
@@ -229,7 +234,7 @@ export default function HomeScreen() {
         <SectionHeader title="Upcoming assessments" actionLabel="See all" onAction={() => router.push("/assessments" as never)} />
         {assessments.isPending ? (
           <SkeletonList count={2} />
-        ) : assessments.isError ? (
+        ) : assessments.isLoadingError ? (
           <ErrorState title="Couldn't load your assessments" onRetry={() => void assessments.refetch()} />
         ) : upcomingAssessments.length === 0 ? (
           <EmptyState icon="clipboard-outline" title="Nothing pending" description="Planned and in-progress assessments will appear here." />

@@ -8,7 +8,9 @@ import { useClassAttendance } from "@/hooks/useClassAttendance";
 import { useRefresh } from "@/hooks/useRefresh";
 import { useTheme } from "@/theme/ThemeProvider";
 import { sameDate, WEEKDAYS_FULL, WEEKDAYS_SHORT, weekDates, zonedNow, formatCalDate } from "@/lib/datetime";
-import { buildInstructorMap, classesOnDate } from "@/lib/schedule";
+import { buildInstructorMap, classesOnDate, takesPlace, weeklyClasses } from "@/lib/schedule";
+import { HolidayBanner } from "@/components/calendar/HolidayBanner";
+import { OfflineNotice } from "@/components/OfflineNotice";
 
 type Range = "this" | "next" | "all";
 
@@ -47,13 +49,14 @@ export default function ScheduleScreen() {
   const grouped = useMemo(
     () =>
       weekDates(z, 0)
-        .map((date) => ({ date, classes: classesOnDate(items, date, z, instructors) }))
+        .map((date) => ({ date, classes: classesOnDate(weeklyClasses(items), date, z, instructors) }))
         .filter((group) => group.classes.length > 0),
     [items, z, instructors]
   );
 
   return (
     <Screen header={<ScreenHeader title="Class schedule" subtitle="Your weekly timetable" />} onRefresh={onRefresh} refreshing={refreshing} contentStyle={{ gap: 16 }}>
+      <OfflineNotice query={schedule} />
       <Segmented options={RANGES} value={range} onChange={setRange} />
 
       {range !== "all" && (
@@ -61,7 +64,7 @@ export default function ScheduleScreen() {
           {dates.map((date) => {
             const selected = date.weekday === selectedWeekday;
             const today = sameDate(date, z);
-            const hasClasses = items.some((i) => i.day && i.day.slice(0, 3).toLowerCase() === WEEKDAYS_SHORT[date.weekday].toLowerCase());
+            const hasClasses = classesOnDate(items, date, z, instructors).some(takesPlace);
             return (
               <Pressable
                 key={date.weekday}
@@ -100,9 +103,11 @@ export default function ScheduleScreen() {
         </ScrollView>
       )}
 
+      {range !== "all" && selectedDate && <HolidayBanner date={selectedDate} />}
+
       {schedule.isPending ? (
         <SkeletonList count={3} lines={4} />
-      ) : schedule.isError ? (
+      ) : schedule.isLoadingError ? (
         <ErrorState title="Couldn't load your schedule" onRetry={() => void schedule.refetch()} />
       ) : range === "all" ? (
         grouped.length === 0 ? (

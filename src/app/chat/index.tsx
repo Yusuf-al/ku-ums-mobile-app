@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Card, EmptyState, ErrorState, IconTile, SkeletonList, Text } from "@/components/ui";
 import { ChatHeader } from "@/components/chat/ChatHeader";
 import { useChatOverview, type ChatListItem } from "@/hooks/chat";
+import { useMutedChats } from "@/hooks/chatMute";
 import { useTheme } from "@/theme/ThemeProvider";
 import { chatListStamp } from "@/lib/chat/time";
 
@@ -18,7 +19,7 @@ function previewText(item: ChatListItem): string {
   return `${mine ? "You: " : ""}${body}`;
 }
 
-function ChatRow({ item }: { item: ChatListItem }) {
+function ChatRow({ item, muted }: { item: ChatListItem; muted: boolean }) {
   const { colors, radius } = useTheme();
   const disabled = item.unavailable || !item.group;
 
@@ -34,6 +35,7 @@ function ChatRow({ item }: { item: ChatListItem }) {
           <Text variant="subheading" numberOfLines={1} style={{ flex: 1 }}>
             {item.code}
           </Text>
+          {muted && <Ionicons name="notifications-off-outline" size={15} color={colors.mutedForeground} accessibilityLabel="Muted" />}
           {!!item.lastMessage && (
             <Text variant="caption" color={item.unread ? colors.primary : colors.mutedForeground}>
               {chatListStamp(item.lastMessage.createdAt)}
@@ -80,6 +82,7 @@ function ChatRow({ item }: { item: ChatListItem }) {
 export default function ChatListScreen() {
   const { colors } = useTheme();
   const overview = useChatOverview();
+  const muted = useMutedChats();
   const [refreshing, setRefreshing] = useState(false);
 
   const onRefresh = async () => {
@@ -106,7 +109,7 @@ export default function ChatListScreen() {
         ) : overview.items.length === 0 ? (
           <EmptyState icon="chatbubbles-outline" title="No course chats yet" description="Chats for the courses you register for will appear here." />
         ) : (
-          overview.items.map((item) => <ChatRow key={item.courseId} item={item} />)
+          overview.items.map((item) => <ChatRow key={item.courseId} item={item} muted={Boolean(item.group && muted.has(item.group.id))} />)
         )}
       </ScrollView>
     </SafeAreaView>

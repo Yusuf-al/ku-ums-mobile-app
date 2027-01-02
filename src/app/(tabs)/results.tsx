@@ -1,3 +1,4 @@
+import { OfflineNotice } from "@/components/OfflineNotice";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -84,12 +85,13 @@ export default function ResultsScreen() {
       onRefresh={onRefresh}
       refreshing={refreshing}
     >
+      <OfflineNotice query={cumulative} />
       {cumulative.isPending ? (
         <>
           <Skeleton height={140} radius={26} />
           <SkeletonList count={2} lines={4} />
         </>
-      ) : cumulative.isError ? (
+      ) : cumulative.isLoadingError ? (
         <ErrorState title="Couldn't load results" onRetry={() => void cumulative.refetch()} />
       ) : !overview ? (
         <EmptyState
@@ -139,7 +141,7 @@ export default function ResultsScreen() {
               <SectionHeader title={term?.termName ?? terms.find((t) => t.termId === selectedTermId)?.termName ?? "Term result"} />
               {termResult.isPending ? (
                 <SkeletonList count={2} lines={3} />
-              ) : termResult.isError ? (
+              ) : termResult.isLoadingError ? (
                 <ErrorState title="Couldn't load this term" onRetry={() => void termResult.refetch()} />
               ) : !term ? (
                 <EmptyState icon="ribbon-outline" title="Result not published yet" description="This term's result isn't available yet." />

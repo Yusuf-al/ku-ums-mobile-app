@@ -14,8 +14,9 @@ This adds nullable columns to `chat_messages` (`fileUrl`, `fileName`, `filePubli
 `fileMimeType`, `fileSize`, `fileResourceType`). No enum change is needed.
 
 No new npm packages or environment variables are needed on the server.
-Cloudinary: enable "PDF and ZIP files delivery" (Settings > Security) or PDF/ZIP
-downloads will be blocked on new accounts. Behind nginx set `client_max_body_size 16m;`.
+Cloudinary refuses public links to PDF, ZIP and Office files, so the app downloads documents through
+`GET /chat/messages/:messageId/download`, like the web. The Media and files screen reads
+`GET /chat/groups/:groupId/files?kind=media|document&cursor=&limit=`. Behind nginx set `client_max_body_size 16m;`.
 
 ## 2. REST auth must accept a Bearer token
 The web app authenticates with an httpOnly cookie. The app sends

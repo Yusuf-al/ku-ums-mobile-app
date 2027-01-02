@@ -7,6 +7,7 @@ import { useNow } from "@/hooks/useNow";
 import { useRefresh } from "@/hooks/useRefresh";
 import { dateKey, formatCalDate, zonedNow } from "@/lib/datetime";
 import { buildInstructorMap, dayLabel, upcomingOccurrences, type ClassOccurrence } from "@/lib/schedule";
+import { OfflineNotice } from "@/components/OfflineNotice";
 import { RequireRole } from "@/components/RequireRole";
 
 function UpcomingClassesScreen() {
@@ -41,9 +42,10 @@ function UpcomingClassesScreen() {
       onRefresh={onRefresh}
       refreshing={refreshing}
     >
+      <OfflineNotice query={schedule} />
       {schedule.isPending ? (
         <SkeletonList count={3} lines={4} />
-      ) : schedule.isError ? (
+      ) : schedule.isLoadingError ? (
         <ErrorState title="Couldn't load your classes" onRetry={() => void schedule.refetch()} />
       ) : groups.length === 0 ? (
         <EmptyState icon="calendar-clear-outline" title="No classes in the next 7 days" description="Check the schedule tab for your full weekly timetable." />

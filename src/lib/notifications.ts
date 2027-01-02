@@ -19,6 +19,9 @@ const ICONS: Record<string, IconName> = {
   REGISTRATION_OPENED: "calendar-outline",
   REGISTRATION_APPROVED: "checkmark-circle-outline",
   REGISTRATION_REJECTED: "close-circle-outline",
+  CLASS_CANCELLED: "close-circle-outline",
+  CLASS_MOVED: "calendar-outline",
+  CLASS_RESTORED: "checkmark-circle-outline",
 };
 
 export const notificationIcon = (type: string): IconName => ICONS[type] ?? "megaphone-outline";
@@ -59,8 +62,11 @@ export function resolveNotificationTarget(link: string, role: UserRole | null, p
     if (path === "/assessments") return { kind: "app", href: "/assessments" };
     if (path === "/exam-routine") return { kind: "app", href: "/exam-routine" };
     if (path === "/term-registration") return { kind: "app", href: "/term-registration" };
+    if (path === "/schedule") return { kind: "app", href: "/schedule" };
+    if (path === "/attendance") return { kind: "app", href: "/attendance" };
     if (path === "/my-courses") return { kind: "app", href: "/courses" };
   }
+  if (role === "TEACHER" && path === "/schedule") return { kind: "app", href: "/teacher/schedule" };
   if (role === "TEACHER" && path === "/assessments") return { kind: "app", href: "/teacher/assessments" };
 
   return web();

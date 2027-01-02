@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Pressable, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { EmptyState, ErrorState, Skeleton, Text } from "@/components/ui";
 import { ChatHeader } from "@/components/chat/ChatHeader";
+import { MuteButton } from "@/components/chat/MuteButton";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { MessageComposer } from "@/components/chat/MessageComposer";
 import { MessageActionsSheet, SeenBySheet } from "@/components/chat/ChatSheets";
 import { isUnread, useChatCourses, useChatGroupByCourse, useChatMembers, useChatRoom } from "@/hooks/chat";
+import { setOpenChat } from "@/lib/push";
 import { useTheme } from "@/theme/ThemeProvider";
 import { canSendMessage, POLICY_SHORT, sendBlockedReason } from "@/lib/chat/permission";
 import { chatDayKey, chatDayLabel } from "@/lib/chat/time";
@@ -18,6 +21,14 @@ import type { ChatMember, ChatMessage } from "@/types/chat";
 export default function ChatRoomScreen() {
   const { courseId } = useLocalSearchParams<{ courseId: string }>();
   const { colors } = useTheme();
+
+  // No alert for a message that appears on the screen anyway
+  useFocusEffect(
+    useCallback(() => {
+      setOpenChat(courseId);
+      return () => setOpenChat(null);
+    }, [courseId])
+  );
 
   const groupQuery = useChatGroupByCourse(courseId);
   const group = groupQuery.data;
@@ -123,10 +134,22 @@ export default function ChatRoomScreen() {
       onBack={goToList}
       right={
         group ? (
-          <View
-            accessibilityLabel={room.connected ? "Live" : "Connecting"}
-            style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: room.connected ? colors.status.success.fg : colors.status.warning.fg }}
-          />
+          <>
+            <View
+              accessibilityLabel={room.connected ? "Live" : "Connecting"}
+              style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: room.connected ? colors.status.success.fg : colors.status.warning.fg }}
+            />
+            <MuteButton groupId={group.id} />
+            <Pressable
+              onPress={() => router.push(`/chat/files/${courseId}` as never)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Media and files"
+              style={({ pressed }) => ({ padding: 6, opacity: pressed ? 0.6 : 1 })}
+            >
+              <Ionicons name="images-outline" size={22} color={colors.primary} />
+            </Pressable>
+          </>
         ) : undefined
       }
     />

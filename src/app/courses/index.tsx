@@ -67,7 +67,7 @@ function CoursesScreen() {
       {tab === "registered" ? (
         registered.isPending ? (
           <SkeletonList count={4} />
-        ) : registered.isError ? (
+        ) : registered.isLoadingError ? (
           <ErrorState title="Couldn't load your courses" onRetry={() => void registered.refetch()} />
         ) : (registered.data ?? []).length === 0 ? (
           <EmptyState icon="book-outline" title="No registered courses" description="Courses you register for this term will appear here." />

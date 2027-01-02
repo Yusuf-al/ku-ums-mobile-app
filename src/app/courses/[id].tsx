@@ -47,7 +47,7 @@ function CourseDetailScreen() {
     >
       {courses.isPending ? (
         <SkeletonList count={3} />
-      ) : courses.isError ? (
+      ) : courses.isLoadingError ? (
         <ErrorState title="Couldn't load this course" onRetry={() => void courses.refetch()} />
       ) : !item ? (
         <EmptyState icon="book-outline" title="Course not found" description="It may no longer be in your registered courses." actionLabel="Back to courses" onAction={() => router.replace("/courses" as never)} />

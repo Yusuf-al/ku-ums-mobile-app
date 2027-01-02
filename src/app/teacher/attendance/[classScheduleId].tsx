@@ -7,8 +7,8 @@ import { Badge, Button, Card, EmptyState, ErrorState, ScreenHeader, SkeletonList
 import { useAttendanceCheck, useAttendanceRoster, useMarkAttendance, useTeacherSchedule } from "@/hooks/teacher";
 import { useNow } from "@/hooks/useNow";
 import { useTheme } from "@/theme/ThemeProvider";
-import { formatCalDate, formatMinutes, weekdayIndex, zonedNow } from "@/lib/datetime";
-import { classesOnDate } from "@/lib/schedule";
+import { formatCalDate, formatMinutes, zonedNow } from "@/lib/datetime";
+import { classesOnDate, takesPlace } from "@/lib/schedule";
 import { buildMarkPayload, countMarks, marksFromSession, type MarkMap } from "@/lib/teacher/attendance";
 import { formatPercent } from "@/lib/format";
 import type { MarkStatus, RosterStudent, SessionStatus } from "@/types/teacher";
@@ -81,12 +81,13 @@ export default function TakeAttendanceScreen() {
   const [query, setQuery] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const isToday = item ? weekdayIndex(item.day) === z.weekday : false;
+  // A moved class is taken on its new date, a cancelled one not at all
+  const occurrence = item ? classesOnDate([item], z, z, new Map()).find(takesPlace) : undefined;
+  const isToday = Boolean(occurrence);
   const alreadyMarked = check.data?.alreadyMarked === true;
   const existing = useMemo(() => marksFromSession(check.data), [check.data]);
   const readOnly = alreadyMarked || !isToday;
 
-  const occurrence = item ? classesOnDate([item], z, z, new Map())[0] : undefined;
   const statusOf = (id: string): SessionStatus | undefined => (readOnly ? existing[id] : marks[id]);
 
   const counts = countMarks(roster.data, readOnly ? (existing as MarkMap) : marks);
@@ -137,7 +138,7 @@ export default function TakeAttendanceScreen() {
     );
   };
 
-  const header = <ScreenHeader back title={occurrence?.courseCode ?? "Attendance"} subtitle={occurrence?.title} />;
+  const header = <ScreenHeader back title={item?.offeredCourse.course.courseCode ?? "Attendance"} subtitle={item?.offeredCourse.course.title} />;
 
   if (schedule.isPending || (item && (roster.isPending || check.isPending) && !roster.isError && !check.isError)) {
     return (
@@ -211,7 +212,8 @@ export default function TakeAttendanceScreen() {
             <Card style={{ gap: 4 }}>
               <Text variant="subheading">{occurrence?.title ?? item.offeredCourse.course.title}</Text>
               <Text variant="caption" muted>
-                {formatCalDate(z, true)} · {formatMinutes(occurrence?.startMinutes ?? 0)} - {formatMinutes(occurrence?.endMinutes ?? 0)}
+                {formatCalDate(z, true)}
+                {occurrence ? ` · ${formatMinutes(occurrence.startMinutes)} - ${formatMinutes(occurrence.endMinutes)}` : ""}
                 {occurrence?.room ? ` · ${occurrence.room}` : ""}
               </Text>
             </Card>

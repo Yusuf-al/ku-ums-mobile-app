@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  cancelClassApi,
   checkMarkedAttendanceApi,
   createAssessmentApi,
   deleteAssessmentApi,
@@ -9,10 +10,13 @@ import {
   saveAssessmentMarksApi,
   updateAssessmentApi,
   getAssignedCoursesApi,
+  getFreeTimesApi,
   getAttendanceRosterApi,
   getTeacherProfileApi,
   getTeacherScheduleApi,
   markAttendanceApi,
+  moveClassApi,
+  restoreClassApi,
 } from "@/api/teacher.api";
 import { checkBodyFor } from "@/lib/teacher/attendance";
 import type { ClassScheduleItem } from "@/types/schedule";
@@ -90,6 +94,41 @@ export function useMarkAttendance() {
       qc.invalidateQueries({ queryKey: ["teacher", "attendance-check", payload.classScheduleId] });
       qc.invalidateQueries({ queryKey: teacherKeys.roster(payload.offeredCourseId) });
     },
+  });
+}
+
+/** Always fresh: a room can be taken by somebody else at any moment. */
+export const useFreeTimes = (classScheduleId: string, date: string, newDate: string | null) =>
+  useQuery({
+    queryKey: ["teacher", "free-times", classScheduleId, date, newDate] as const,
+    queryFn: ({ signal }) => getFreeTimesApi(classScheduleId, date, newDate!, { signal }),
+    enabled: newDate !== null,
+    staleTime: 0,
+  });
+
+export type ClassChangeInput =
+  | { action: "cancel"; note?: string }
+  | { action: "move"; newDate: string; startTime: string; classroomId: string; note?: string }
+  | { action: "restore" };
+
+/** `date` is the date of the weekly class. */
+export function useChangeClass(classScheduleId: string, date: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ClassChangeInput) => {
+      if (input.action === "cancel") return cancelClassApi(classScheduleId, date, { note: input.note });
+      if (input.action === "restore") return restoreClassApi(classScheduleId, date);
+      const { action: _action, ...body } = input;
+      return moveClassApi(classScheduleId, date, body);
+    },
+    retry: false,
+    // Also after a refusal: then the screen was out of date
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: teacherKeys.schedule }),
+        qc.invalidateQueries({ queryKey: ["teacher", "free-times"] }),
+        qc.invalidateQueries({ queryKey: ["teacher", "attendance-check", classScheduleId] }),
+      ]),
   });
 }
 

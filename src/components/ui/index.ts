@@ -10,3 +10,4 @@ export { Skeleton, SkeletonCard, SkeletonList } from "./Skeleton";
 export { EmptyState, ErrorState } from "./States";
 export { Text } from "./Text";
 export { TextField } from "./TextField";
+export { SettingRow } from "./SettingRow";

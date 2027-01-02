@@ -66,7 +66,7 @@ export default function TeacherMoreScreen() {
     <Screen header={<ScreenHeader title="More" />} onRefresh={onRefresh} refreshing={refreshing}>
       {profile.isPending ? (
         <Skeleton height={190} radius={24} />
-      ) : profile.isError || !teacher ? (
+      ) : profile.isLoadingError || !teacher ? (
         <ErrorState title="Couldn't load your profile" onRetry={() => void profile.refetch()} />
       ) : (
         <Card style={{ gap: 12 }}>
@@ -97,9 +97,14 @@ export default function TeacherMoreScreen() {
           <Row icon="chatbubbles-outline" label="Course chat" onPress={() => router.push("/chat" as never)} />
           <Row icon="add-circle-outline" label="New assessment" onPress={() => router.push("/teacher/create-assessment" as never)} />
           <Row icon="bus-outline" label="Bus tracking" onPress={() => router.push("/bus" as never)} />
+          <Row icon="sunny-outline" label="Academic calendar" onPress={() => router.push("/calendar" as never)} />
           <Row icon="calendar-outline" label="Class schedule" onPress={() => router.push("/teacher/schedule" as never)} last />
         </Card>
       </View>
+
+      <Card style={{ paddingVertical: 0 }}>
+        <Row icon="settings-outline" label="Settings" onPress={() => router.push("/settings" as never)} last />
+      </Card>
 
       {!!env.webPortalUrl && (
         <Card style={{ paddingVertical: 0 }}>

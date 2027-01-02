@@ -9,6 +9,7 @@ import { useRefresh } from "@/hooks/useRefresh";
 import { useTheme } from "@/theme/ThemeProvider";
 import { zonedNow } from "@/lib/datetime";
 import { countdownLabel, formatExamDate, groupExamsByDate, isUpcomingExam } from "@/lib/exam";
+import { OfflineNotice } from "@/components/OfflineNotice";
 import { RequireRole } from "@/components/RequireRole";
 
 function ExamRoutineScreen() {
@@ -27,9 +28,10 @@ function ExamRoutineScreen() {
       onRefresh={onRefresh}
       refreshing={refreshing}
     >
+      <OfflineNotice query={routine} />
       {routine.isPending ? (
         <SkeletonList count={3} lines={3} />
-      ) : routine.isError ? (
+      ) : routine.isLoadingError ? (
         <ErrorState title="Couldn't load the exam routine" onRetry={() => void routine.refetch()} />
       ) : groups.length === 0 ? (
         <EmptyState

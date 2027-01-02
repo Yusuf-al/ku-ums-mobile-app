@@ -99,8 +99,38 @@ export interface MessagesPage {
   hasMore: boolean;
 }
 
+export type ChatFileKind = "media" | "document";
+
+/** One shared file, from GET /chat/groups/:groupId/files. `id` is the id of its message. */
+export interface ChatFile {
+  id: string;
+  fileUrl: string;
+  fileName: string | null;
+  fileMimeType: string | null;
+  fileSize: number | null;
+  fileResourceType: ChatResourceType;
+  createdAt: string;
+  sender: { user: { id: string; name: string } };
+}
+
+export interface ChatFilesPage {
+  files: ChatFile[];
+  nextCursor: string | null;
+}
+
 export interface SocketAck<T = unknown> {
   success: boolean;
   message?: string;
   data?: T;
 }
+
+/** One row of GET /chat/unread-counts */
+export interface ChatUnreadRow {
+  groupId: string;
+  offeredCourseId: string;
+  unreadCount: number;
+  /** Null when this chat makes a sound. "Always" is a date far in the future. */
+  mutedUntil: string | null;
+}
+
+export type MuteDuration = "8_HOURS" | "1_WEEK" | "ALWAYS";

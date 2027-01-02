@@ -73,7 +73,7 @@ function AssessmentsScreen() {
 
       {assessments.isPending ? (
         <SkeletonList count={4} />
-      ) : assessments.isError ? (
+      ) : assessments.isLoadingError ? (
         <ErrorState title="Couldn't load assessments" onRetry={() => void assessments.refetch()} />
       ) : visible.length === 0 ? (
         <EmptyState icon="clipboard-outline" {...EMPTY_COPY[filter]} />

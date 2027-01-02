@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useAverageAttendance, useDailyAttendance } from "@/hooks/queries";
 import { buildAttendanceMap, buildSessionLookup, findCourseAttendance, sessionStatusFor } from "@/lib/attendance";
 import type { ZonedNow } from "@/lib/datetime";
-import type { ClassOccurrence } from "@/lib/schedule";
+import { takesPlace, type ClassOccurrence } from "@/lib/schedule";
 import type { CourseAttendanceSummary } from "@/components/schedule/ClassCard";
 
 /** Everything a class card needs to show attendance: per-date status and per-course percentage. */
@@ -15,7 +15,7 @@ export function useClassAttendance() {
 
   /** Present / Absent / Not marked yet for this class on its date (null for future dates). */
   const statusFor = (item: ClassOccurrence, now: ZonedNow): string | null =>
-    daily.data ? sessionStatusFor(sessions, item.scheduleId, item.date, now) : null;
+    daily.data && takesPlace(item) ? sessionStatusFor(sessions, item.scheduleId, item.date, now) : null;
 
   /** Course-wide percentage; hidden until the attendance summary has loaded. */
   const summaryFor = (courseCode: string): CourseAttendanceSummary | null => {

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "564743475521",
+    "project_id": "ku-ums",
+    "storage_bucket": "ku-ums.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:564743475521:android:b907281077331e98c711c0",
+        "android_client_info": {
+          "package_name": "bd.ac.ku.ums.student"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDsj6oa2qBlw5_zduWCn3Q35qt6csJtOeU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -69,7 +69,7 @@ function AssessmentDetailScreen() {
       : null;
 
   const loading = assessments.isPending || courses.isPending;
-  const failed = assessments.isError && courses.isError;
+  const failed = assessments.isLoadingError && courses.isLoadingError;
 
   return (
     <Screen

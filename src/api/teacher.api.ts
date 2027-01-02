@@ -1,6 +1,6 @@
 import { requestData } from "@/lib/http";
 import { asArray } from "@/lib/format";
-import type { ClassScheduleItem } from "@/types/schedule";
+import type { ClassChangeResult, ClassScheduleItem, FreeTimes } from "@/types/schedule";
 import type {
   AssignedCourse,
   AttendanceRoster,
@@ -59,3 +59,22 @@ export const deleteAssessmentApi = (assessmentId: string) =>
 /** Same call as the web marks table: PUT, only the edited students. */
 export const saveAssessmentMarksApi = (assessmentId: string, marks: MarkInput[]) =>
   requestData<unknown>(`/course-assessment/assessment/${assessmentId}/marks`, { method: "PUT", body: { marks } });
+
+const classDateUrl = (classScheduleId: string, date: string) => `/class-schedule/${classScheduleId}/dates/${date}`;
+
+/** Times on `newDate` when the teachers, the students and a room are free. */
+export const getFreeTimesApi = (classScheduleId: string, date: string, newDate: string, { signal }: Opts = {}) =>
+  requestData<FreeTimes>(`${classDateUrl(classScheduleId, date)}/free-times`, { query: { newDate }, signal });
+
+/** `date` is always the date of the weekly class, also when it was already moved. */
+export const cancelClassApi = (classScheduleId: string, date: string, body: { note?: string }) =>
+  requestData<ClassChangeResult>(`${classDateUrl(classScheduleId, date)}/cancel`, { method: "POST", body });
+
+export const moveClassApi = (
+  classScheduleId: string,
+  date: string,
+  body: { newDate: string; startTime: string; classroomId: string; note?: string }
+) => requestData<ClassChangeResult>(`${classDateUrl(classScheduleId, date)}/move`, { method: "POST", body });
+
+export const restoreClassApi = (classScheduleId: string, date: string) =>
+  requestData<ClassChangeResult>(`${classDateUrl(classScheduleId, date)}/restore`, { method: "POST", body: {} });

@@ -22,7 +22,8 @@
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.POST_NOTIFICATIONS"
-      ]
+      ],
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -74,7 +75,23 @@
             "enableShrinkResourcesInReleaseBuilds": true
           }
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0080B0",
+          "defaultChannel": "alert-chime-vibrate",
+          "sounds": [
+            "./assets/sounds/bell.wav",
+            "./assets/sounds/chime.wav",
+            "./assets/sounds/knock.wav",
+            "./assets/sounds/marimba.wav",
+            "./assets/sounds/pop.wav"
+          ]
+        }
+      ],
+      "./plugins/keep-sounds.js"
     ],
     "scheme": "kuums",
     "extra": {

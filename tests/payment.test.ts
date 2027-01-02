@@ -32,6 +32,7 @@ const slip: TermPayment = {
 };
 const html = buildSlipHtml(slip);
 assert.ok(!html.includes("<script>"));
+assert.ok(html.includes('<img src="data:image/png;base64,'));
 ["KU1", "230201", "CSE &#38; Data", "BDT 1,705", "30 Dec 2026, 13:04", "Nagad", "BANK1", "Structured Programming"].forEach((text) =>
   assert.ok(html.includes(text), text)
 );

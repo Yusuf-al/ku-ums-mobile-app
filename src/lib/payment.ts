@@ -1,6 +1,7 @@
 import type { PaymentOutcome, TermPayment } from "@/types/payment";
 import { MONTHS_SHORT } from "@/lib/datetime";
 import { env } from "@/config/env";
+import { SLIP_LOGO } from "@/lib/slipLogo";
 
 /** 1705 -> "৳1,705". Written out because Intl differs between phones. */
 export function formatTaka(amount: number, sign = "৳"): string {
@@ -62,8 +63,10 @@ export function buildSlipHtml(slip: TermPayment): string {
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { font: 12px/1.45 Helvetica, Arial, sans-serif; color: #222; margin: 0; }
+header { position: relative; min-height: 68px; padding-top: 12px; margin-bottom: 14px; }
+header img { position: absolute; left: 0; top: 0; height: 68px; }
 h1 { font-size: 21px; color: #075477; text-align: center; margin: 0; }
-h2 { font-size: 14px; font-weight: normal; text-align: center; margin: 2px 0 18px; }
+h2 { font-size: 14px; font-weight: normal; text-align: center; margin: 2px 0 0; }
 .details { display: flex; flex-wrap: wrap; margin-bottom: 14px; }
 .details div { width: 50%; padding: 3px 8px 3px 0; display: flex; overflow-wrap: anywhere; }
 .details b { width: 108px; flex-shrink: 0; }
@@ -75,7 +78,7 @@ tr { break-inside: avoid; }
 .total td { background: #e6f5fb; color: #075477; font-weight: bold; font-size: 14px; }
 footer { color: #6e6e6e; font-size: 10px; }
 </style></head><body>
-<h1>Khulna University</h1><h2>Term Registration Payment Slip</h2>
+<header><img src="${SLIP_LOGO}" alt=""><h1>Khulna University</h1><h2>Term Registration Payment Slip</h2></header>
 <div class="details">${details.map(([label, value]) => `<div><b>${label}</b><span>${escapeHtml(value)}</span></div>`).join("")}</div>
 <table><tr><th>Code</th><th>Course</th><th class="n">Credits</th></tr>${slip.courses
     .map((course) => `<tr><td>${escapeHtml(course.courseCode)}</td><td>${escapeHtml(course.title)}</td><td class="n">${escapeHtml(course.credits)}</td></tr>`)

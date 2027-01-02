@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Alert, FlatList, KeyboardAvoidingView, Platform, TextInput, View } from "react-native";
+import { Alert, FlatList, TextInput, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -227,7 +228,7 @@ export default function TeacherMarksScreen() {
           />
         </View>
       ) : (
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <FlatList
             data={students}
             keyExtractor={(s) => s.studentId}

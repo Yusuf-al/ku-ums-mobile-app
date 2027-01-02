@@ -12,7 +12,7 @@ import { getUserDataApi, loginApi, logoutApi } from "@/api/auth.api";
 import { ApiError, setUnauthorizedHandler } from "@/lib/http";
 import { disconnectChatSocket } from "@/lib/chat/socket";
 import { queryClient } from "@/lib/queryClient";
-import { clearToken, decodeToken, isTokenExpired, loadToken, saveRefreshToken, saveToken } from "@/lib/session";
+import { clearToken, decodeToken, getRefreshToken, isTokenExpired, loadToken, saveRefreshToken, saveToken } from "@/lib/session";
 import { APP_ROLES, type UserData, type UserRole } from "@/types/auth";
 
 /**
@@ -66,7 +66,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const bootstrap = useCallback(async () => {
     const token = await loadToken();
-    if (!token || isTokenExpired(token)) {
+    // An old access token is renewed with the refresh token by the first request below
+    if (!token || (isTokenExpired(token) && !getRefreshToken())) {
       await endSession();
       return;
     }
